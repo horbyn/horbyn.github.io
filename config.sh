@@ -8,6 +8,9 @@ WD=$(pwd)
 
 if [ -d "themes/archer" ] && [ ! "$(ls -A themes/archer)" ]; then
     git clone https://github.com/fi3ework/hexo-theme-archer.git themes/archer --depth=1
+fi
+
+if [ -f "themes/archer/_config.yml" ]; then
     mv themes/archer/_config.yml themes/archer/_config.yml.template
     if [ -d "backup" ]; then
         rm -r themes/archer/source/assets
@@ -18,11 +21,6 @@ if [ -d "themes/archer" ] && [ ! "$(ls -A themes/archer)" ]; then
         cp -r backup/intro themes/archer/source/intro
     fi
 fi
-
-# https://github.com/fi3ework/hexo-theme-archer?tab=readme-ov-file#%E5%BF%AB%E9%80%9F%E5%AE%89%E8%A3%85
-# archer 官方要求的依赖
-npm install hexo-generator-json-content
-npm install hexo-wordcount
 
 # latex 数学公式依赖
 # 安装 pandox
@@ -52,11 +50,13 @@ if [ "$INSTALLED" == 0 ]; then
     dpkg -i pandoc-$PANDOX_V-1-$PANDOX_ARCH.deb
     cd $WD
 fi
-npm un hexo-renderer-marked --save
-npm install hexo-renderer-pandoc --save
 
-# emoji 依赖
-npm un hexo-renderer-marked --save
-npm install markdown-it-emoji --save
+npm ci --no-audit --no-fund
 
 set +x
+if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "" >&2
+    echo "WARNING: config.sh 执行后仓库仍有变更：" >&2
+    git status --porcelain >&2
+    echo "（若 themes/archer 出现在上面，说明 .gitmodules 的 ignore = all 没生效）" >&2
+fi
