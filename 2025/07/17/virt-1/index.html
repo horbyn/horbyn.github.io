@@ -1,0 +1,1211 @@
+<!DOCTYPE html>
+<html lang="en">
+    <!-- title -->
+<!-- keywords -->
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="author" content="Horbyn">
+    <meta name="renderer" content="webkit">
+    <meta name="copyright" content="Horbyn">
+        <meta name="keywords" content="hexo,hexo-theme,hexo-blog">
+    <meta name="description" content="">
+    <meta name="description" content="验证 Linux bridge 的 VLAN 过滤机制，通过实验来测试不同端口类型（Tagged 和 Untagged 端口）处理 VLAN 帧（Tagged 和 Unttagged 帧）的行为，并通过 Linux namespace 实验，结合 bridge vlan 命令配置 PVID&#x2F;VID，验证 VLAN 通信对于端口类型的配置问题">
+<meta property="og:type" content="article">
+<meta property="og:title" content="Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED">
+<meta property="og:url" content="https://horbyn.github.io/2025/07/17/virt-1/">
+<meta property="og:site_name">
+<meta property="og:description" content="验证 Linux bridge 的 VLAN 过滤机制，通过实验来测试不同端口类型（Tagged 和 Untagged 端口）处理 VLAN 帧（Tagged 和 Unttagged 帧）的行为，并通过 Linux namespace 实验，结合 bridge vlan 命令配置 PVID&#x2F;VID，验证 VLAN 通信对于端口类型的配置问题">
+<meta property="og:locale" content="en_US">
+<meta property="article:published_time" content="2025-07-17T14:47:23.000Z">
+<meta property="article:modified_time" content="2026-12-03T12:27:55.591Z">
+<meta property="article:author" content="Horbyn">
+<meta property="article:tag" content="虚拟化">
+<meta name="twitter:card" content="summary">
+    <meta http-equiv="Cache-control" content="no-cache">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <link rel="icon" href="/avatar/link.PNG">
+    <title>Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED · HorbynzZ</title>
+    <!-- /*! loadCSS. [c]2017 Filament Group, Inc. MIT License */
+/* This file is meant as a standalone workflow for
+- testing support for link[rel=preload]
+- enabling async CSS loading in browsers that do not support rel=preload
+- applying rel preload css once loaded, whether supported or not.
+*/ -->
+<script>
+    (function (w) {
+        'use strict'
+        // rel=preload support test
+        if (!w.loadCSS) {
+            w.loadCSS = function () {}
+        }
+        // define on the loadCSS obj
+        var rp = (loadCSS.relpreload = {})
+        // rel=preload feature support test
+        // runs once and returns a function for compat purposes
+        rp.support = (function () {
+            var ret
+            try {
+                ret = w.document.createElement('link').relList.supports('preload')
+            } catch (e) {
+                ret = false
+            }
+            return function () {
+                return ret
+            }
+        })()
+
+        // if preload isn't supported, get an asynchronous load by using a non-matching media attribute
+        // then change that media back to its intended value on load
+        rp.bindMediaToggle = function (link) {
+            // remember existing media attr for ultimate state, or default to 'all'
+            var finalMedia = link.media || 'all'
+
+            function enableStylesheet() {
+                link.media = finalMedia
+            }
+
+            // bind load handlers to enable media
+            if (link.addEventListener) {
+                link.addEventListener('load', enableStylesheet)
+            } else if (link.attachEvent) {
+                link.attachEvent('onload', enableStylesheet)
+            }
+
+            // Set rel and non-applicable media type to start an async request
+            // note: timeout allows this to happen async to let rendering continue in IE
+            setTimeout(function () {
+                link.rel = 'stylesheet'
+                link.media = 'only x'
+            })
+            // also enable media after 3 seconds,
+            // which will catch very old browsers (android 2.x, old firefox) that don't support onload on link
+            setTimeout(enableStylesheet, 3000)
+        }
+
+        // loop through link elements in DOM
+        rp.poly = function () {
+            // double check this to prevent external calls from running
+            if (rp.support()) {
+                return
+            }
+            var links = w.document.getElementsByTagName('link')
+            for (var i = 0; i < links.length; i++) {
+                var link = links[i]
+                // qualify links to those with rel=preload and as=style attrs
+                if (
+                    link.rel === 'preload' &&
+                    link.getAttribute('as') === 'style' &&
+                    !link.getAttribute('data-loadcss')
+                ) {
+                    // prevent rerunning on link
+                    link.setAttribute('data-loadcss', true)
+                    // bind listeners to toggle media back
+                    rp.bindMediaToggle(link)
+                }
+            }
+        }
+
+        // if unsupported, run the polyfill
+        if (!rp.support()) {
+            // run once at least
+            rp.poly()
+
+            // rerun poly on an interval until onload
+            var run = w.setInterval(rp.poly, 500)
+            if (w.addEventListener) {
+                w.addEventListener('load', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            } else if (w.attachEvent) {
+                w.attachEvent('onload', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            }
+        }
+
+        // commonjs
+        if (typeof exports !== 'undefined') {
+            exports.loadCSS = loadCSS
+        } else {
+            w.loadCSS = loadCSS
+        }
+    })(typeof global !== 'undefined' ? global : this)
+</script>
+
+    <style type="text/css">
+    @font-face {
+        font-family: 'Oswald-Regular';
+        src: url("/font/Oswald-Regular.ttf");
+    }
+
+    body {
+        margin: 0;
+    }
+
+    header,
+    footer,
+    .footer-fixed-btn,
+    .sidebar,
+    .container,
+    .site-intro-meta,
+    .toc-wrapper {
+        display: none;
+    }
+
+    .site-intro {
+        position: relative;
+        z-index: 3;
+        width: 100%;
+        /* height: 50vh; */
+        overflow: hidden;
+    }
+
+    .site-intro-placeholder {
+        position: absolute;
+        z-index: -2;
+        top: 0;
+        left: 0;
+        width: calc(100% + 300px);
+        height: 100%;
+        background: repeating-linear-gradient(
+            -45deg,
+            #444 0,
+            #444 80px,
+            #333 80px,
+            #333 160px
+        );
+        background-position: center center;
+        transform: translate3d(-226px, 0, 0);
+        animation: gradient-move 2.5s ease-out 0s infinite;
+    }
+
+    @keyframes gradient-move {
+        0% {
+            transform: translate3d(-226px, 0, 0);
+        }
+        100% {
+            transform: translate3d(0, 0, 0);
+        }
+    }
+</style>
+
+    <link id="stylesheet-fancybox" rel="preload" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-base" rel="preload" href="/css/style.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-mobile" rel="preload" href="/css/mobile.css" as="style" onload="this.onload=null;this.rel='stylesheet';this.media='screen and (max-width: 960px)'">
+    <link id="stylesheet-theme-dark" rel="preload" href="/css/dark.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js" as="script">
+    <link rel="preload" href="/scripts/main.js" as="script">
+    <link rel="preload" href="/font/Oswald-Regular.ttf" as="font" crossorigin>
+    <link rel="preload" href="https://at.alicdn.com/t/font_327081_1dta1rlogw17zaor.woff" as="font" crossorigin>
+    <!-- algolia -->
+    <!-- 百度统计  -->
+    <!-- 谷歌统计  -->
+    <!-- Google tag (gtag.js) -->
+<meta name="generator" content="Hexo 6.0.0"></head>
+
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
+    <script type="text/javascript">
+        if (typeof window.$ == undefined) {
+            console.warn('jquery load from jsdelivr failed, will load local script')
+            document.write('<script src="/lib/jquery.min.js" />')
+        }
+    </script>
+        <body class="post-body">
+        <!-- header -->
+        <header class="header header-mobile">
+    <!-- top read progress line -->
+    <div class="header-element">
+        <div class="read-progress"></div>
+    </div>
+    <!-- sidebar menu button -->
+    <div class="header-element">
+        <div class="header-sidebar-menu">
+            <div style="padding-left: 1px;">&#xe775;</div>
+        </div>
+    </div>
+    <!-- header actions -->
+    <div class="header-actions">
+        <!-- theme mode switch button -->
+        <span class="header-theme-btn header-element">
+            <i class="fas fa-adjust"></i>
+        </span>
+        <!-- back to home page text -->
+        <span class="home-link header-element">
+            <a href="/">Horbynz hub</a>
+        </span>
+    </div>
+    <!-- toggle banner -->
+    <div class="banner">
+        <div class="blog-title header-element">
+            <a href="/">Horbynz hub</a>
+        </div>
+        <div class="post-title header-element">
+            <a href="#" class="post-name">Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED</a>
+        </div>
+    </div>
+</header>
+
+        <!-- fixed footer -->
+        <footer class="footer-fixed">
+    <!-- donate button -->
+
+    <!-- back to top button -->
+    <div class="footer-fixed-btn footer-fixed-btn--hidden back-top">
+        <div>&#xe639;</div>
+    </div>
+</footer>
+
+        <!-- wrapper -->
+        <div class="wrapper">
+            <div class="site-intro" style="    height:50vh;
+">
+    <!-- 主页  -->
+    <!-- 404页  -->
+    <div class="site-intro-placeholder"></div>
+    <div class="site-intro-img" style="background-image: url(/intro/post-bg.png)"></div>
+    <div class="site-intro-meta">
+        <!-- 标题  -->
+        <h1 class="intro-title">
+            <!-- 主页  -->
+                Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED
+            <!-- 404 -->
+        </h1>
+        <!-- 副标题 -->
+        <p class="intro-subtitle">
+            <!-- 主页副标题  -->
+            <!-- 404 -->
+        </p>
+        <!-- 文章页 meta -->
+            <div class="post-intros">
+                <!-- 文章页标签  -->
+                    <div class="post-intro-tags" >
+        <a class="post-tag" href="javascript:void(0);" data-tags="虚拟化">虚拟化</a>
+</div>
+
+                <!-- 文章字数统计 -->
+                    <div class="post-intro-read">
+                        <span>Word count: <span class="post-count word-count">3.8k</span>Reading time: <span class="post-count reading-time">17 min</span></span>
+                    </div>
+                <div class="post-intro-meta">
+                    <!-- 撰写日期 -->
+                    <span class="iconfont-archer post-intro-calander">&#xe676;</span>
+                    <span class="post-intro-time">2025/07/17</span>
+                    <!-- busuanzi -->
+                        <span id="busuanzi_container_page_pv" class="busuanzi-pv">
+                            <span class="iconfont-archer post-intro-busuanzi">&#xe602;</span>
+                            <span id="busuanzi_value_page_pv"></span>
+                        </span>
+                    <!-- 文章分享 -->
+                    <span class="share-wrapper">
+                        <span class="iconfont-archer share-icon">&#xe71d;</span>
+                        <span class="share-text">Share</span>
+                        <ul class="share-list">
+                            <li class="iconfont-archer share-qr" data-type="qr">&#xe75b;
+                                <div class="share-qrcode"></div>
+                            </li>
+                            <li class="iconfont-archer" data-type="weibo">&#xe619;</li>
+                            <li class="iconfont-archer" data-type="qzone">&#xe62e;</li>
+                            <li class="iconfont-archer" data-type="twitter">&#xe634;</li>
+                            <li class="iconfont-archer" data-type="facebook">&#xe67a;</li>
+                        </ul>
+                    </span>
+                </div>
+            </div>
+    </div>
+</div>
+
+            <script>
+  // get user agent
+  function getBrowserVersions() {
+    var u = window.navigator.userAgent
+    return {
+      userAgent: u,
+      trident: u.indexOf('Trident') > -1, //IE内核
+      presto: u.indexOf('Presto') > -1, //opera内核
+      webKit: u.indexOf('AppleWebKit') > -1, //苹果、谷歌内核
+      gecko: u.indexOf('Gecko') > -1 && u.indexOf('KHTML') == -1, //火狐内核
+      mobile: !!u.match(/AppleWebKit.*Mobile.*/), //是否为移动终端
+      ios: !!u.match(/\(i[^;]+;( U;)? CPU.+Mac OS X/), //ios终端
+      android: u.indexOf('Android') > -1 || u.indexOf('Linux') > -1, //android终端或者uc浏览器
+      iPhone: u.indexOf('iPhone') > -1 || u.indexOf('Mac') > -1, //是否为iPhone或者安卓QQ浏览器
+      iPad: u.indexOf('iPad') > -1, //是否为iPad
+      webApp: u.indexOf('Safari') == -1, //是否为web应用程序，没有头部与底部
+      weixin: u.indexOf('MicroMessenger') == -1, //是否为微信浏览器
+      uc: u.indexOf('UCBrowser') > -1, //是否为android下的UC浏览器
+    }
+  }
+  var browser = {
+    versions: getBrowserVersions(),
+  }
+  console.log('userAgent: ' + browser.versions.userAgent)
+
+  // callback
+  function fontLoaded() {
+    console.log('font loaded')
+    if (document.getElementsByClassName('site-intro-meta')) {
+      document
+        .getElementsByClassName('intro-title')[0]
+        .classList.add('intro-fade-in')
+      document
+        .getElementsByClassName('intro-subtitle')[0]
+        .classList.add('intro-fade-in')
+      var postIntros = document.getElementsByClassName('post-intros')[0]
+      if (postIntros) {
+        postIntros.classList.add('post-fade-in')
+      }
+    }
+  }
+
+  // UC不支持跨域，所以直接显示
+  function asyncCb() {
+    if (browser.versions.uc) {
+      console.log('UCBrowser')
+      fontLoaded()
+    } else {
+      WebFont.load({
+        custom: {
+          families: ['Oswald-Regular'],
+        },
+        loading: function () {
+          // 所有字体开始加载
+          // console.log('font loading');
+        },
+        active: function () {
+          // 所有字体已渲染
+          fontLoaded()
+        },
+        inactive: function () {
+          // 字体预加载失败，无效字体或浏览器不支持加载
+          console.log('inactive: timeout')
+          fontLoaded()
+        },
+        timeout: 5000, // Set the timeout to two seconds
+      })
+    }
+  }
+
+  function asyncErr() {
+    console.warn('script load from CDN failed, will load local script')
+  }
+
+  // load webfont-loader async, and add callback function
+  function async(u, cb, err) {
+    var d = document,
+      t = 'script',
+      o = d.createElement(t),
+      s = d.getElementsByTagName(t)[0]
+    o.src = u
+    if (cb) {
+      o.addEventListener(
+        'load',
+        function (e) {
+          cb(null, e)
+        },
+        false
+      )
+    }
+    if (err) {
+      o.addEventListener(
+        'error',
+        function (e) {
+          err(null, e)
+        },
+        false
+      )
+    }
+    s.parentNode.insertBefore(o, s)
+  }
+
+  var asyncLoadWithFallBack = function (arr, success, reject) {
+    var currReject = function () {
+      reject()
+      arr.shift()
+      if (arr.length) async(arr[0], success, currReject)
+    }
+
+    async(arr[0], success, currReject)
+  }
+
+  asyncLoadWithFallBack(
+    [
+      'https://cdn.jsdelivr.net/npm/webfontloader@1.6.28/webfontloader.min.js',
+      'https://cdn.bootcss.com/webfont/1.6.28/webfontloader.js',
+      "/lib/webfontloader.min.js",
+    ],
+    asyncCb,
+    asyncErr
+  )
+</script>
+
+            <img class="loading" src="/assets/loading.svg" style="display: block; margin: 6rem auto 0 auto; width: 6rem; height: 6rem;" alt="loading">
+            <div class="container container-unloaded">
+                <main class="main post-page">
+    <article class="article-entry">
+        <h2 id="linux-bridge">Linux bridge</h2>
+<ul>
+<li>VLAN Filter 机制：<a
+target="_blank" rel="noopener" href="https://man7.org/linux/man-pages/man8/bridge.8.html">Linux
+bridge</a> 模拟物理二层交换机，通过 <code>bridge vlan</code> 命令控制
+VLAN 流量过滤，决定哪些 VLAN 可通过特定端口</li>
+<li>关键参数：
+<ul>
+<li><code>vid</code>（处理 tagged 帧）：标识 VLAN
+ID，决定端口接收/转发的 VLAN 帧范围</li>
+<li><code>pvid</code>（处理 untagged 帧）（处理 ingress
+时生效）：针对进入 bridge 的未携带 VLAN tag 的 ingress，任何未携带 tag
+的流量都被分配这个指定的 ID</li>
+<li><code>untagged</code>（处理 egress 时生效）：针对离开 bridge 的带上
+VLAN tag 的 egress，携带了指定 tag 的流量在离开端口时都会被视为
+untagged（没有 VLAN tag）</li>
+<li><code>self</code>：VLAN 是配置在一个物理设备上，当设备是 bridge
+时必须指定</li>
+<li><code>master</code>：VLAN 是配置在一个软件 bridge 上（默认）</li>
+</ul></li>
+<li>端口类型类比：
+<ul>
+<li>硬件交换机：Access（单 VLAN）、Trunk（多 VLAN）
+<ul>
+<li><code>access</code> 只能属于一个 VLAN，一般用于连接主机</li>
+<li><code>trunk</code> 可以允许多个 VLAN 通过，一般用于连接交换机</li>
+</ul></li>
+<li>Linux bridge：Untagged（类比 Access）、Tagged（类比 Trunk/Hybrid）
+<ul>
+<li>类比 Access 端口是因为主机一般是终端，不需要添加 VLAN tag，所以
+Access 端口接收 / 发送的流量一般是 untagged</li>
+<li>类比 Trunk 端口是因为交换机需要处理 VLAN 流量的转发，所以 Trunk
+端口接收 / 发送的流量一般是 tagged</li>
+</ul></li>
+</ul></li>
+</ul>
+<h2 id="实验验证">实验验证</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td>仅接受 VID 在端口 vid 列表中的帧</td>
+<td>仅接受 VID 在端口 vid 列表中的帧</td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td>根据端口 pvid 打标签（如 pvid=10 → 转为 VID 10）</td>
+<td>根据端口 pvid 打标签（如 pvid=20 → 转为 VID 20）</td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td>保留标签，仅转发给 VID 匹配的端口</td>
+<td>剥离标签（因需以原生帧发给主机）</td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>最后一行我认为是不存在的，因为一个 bridge 端口如果想要向外发送
+egress，必定是先从 bridge 内部出来。如果 bridge 启用了 bridge VLAN
+Filter，则其内部总是带 VLAN tag 的，因此从 bridge 端口出去的 egress 总是
+tagged 帧，因此不会存在发送 untagged 帧的情况</p>
+<h2 id="实验场景与结论">实验场景与结论</h2>
+<p>参考 <a
+target="_blank" rel="noopener" href="https://resona.top/2021/06/02/Linux%20bridge%20VLAN%E7%9A%84%E9%85%8D%E7%BD%AE/">Linux
+bridge VLAN的配置</a> 为实验设置的网络拓扑</p>
+<p><img
+src="https://pic1.imgdb.cn/item/68777df258cb8da5c8ba103b.png" /></p>
+<p>实验布置是：</p>
+<ul>
+<li>流量路径：<code>veth1-ns</code> -&gt; <code>veth1-br</code> -&gt;
+<code>br0</code> -&gt; <code>veth2-br</code> -&gt;
+<code>veth2-ns</code></li>
+<li>用 Linux bridge 模拟二层交换机，所以会修改三个 bridge 端口为
+<code>tagged</code> 或 <code>untagged</code>，来归纳下面的表格</li>
+<li>因为请求是从 <code>ns1</code> 到 <code>ns2</code>，所以测试 bridge
+端口在接收和发送 VLAN 流量时，定义如下：
+<ul>
+<li>靠近 <code>ns1</code> 一侧的 bridge
+端口（<code>veth1-br</code>），用来观察接收请求（ingress）</li>
+<li>靠近 <code>ns2</code> 一侧的 bridge
+端口（<code>veth2-br</code>）用来观察发送请求（egress）</li>
+</ul></li>
+<li><code>tagged</code> 流量使用 namespace 的 VLAN
+NIC（<code>vethX-ns-vlan</code>）进行通信；<code>untagged</code>
+流量使用 namespace 的虚拟 NIC（<code>vethX-ns</code>）进行通信</li>
+</ul>
+<p>需要归纳的表格如下：</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<h2 id="第一个场景相同网段-untagged-帧通信">第一个场景：相同网段
+untagged 帧通信</h2>
+<p>网络拓扑：</p>
+<p><img
+src="https://pic1.imgdb.cn/item/687786a658cb8da5c8ba659b.png" /></p>
+<ul>
+<li>测试 <code>untagged</code> 端口（<code>veth1-br</code>）接收
+<code>untagged</code> 流量（来自 <code>veth1-ns</code>）</li>
+<li>测试 <code>untagged</code> 端口（<code>veth2-br</code>）发送
+<code>tagged</code> 流量（来自 <code>br0</code>，或者说
+"交换机内部"）</li>
+</ul>
+<p>部署脚本：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#</span><span class="language-bash">!/bin/bash</span></span><br><span class="line"></span><br><span class="line">set -ex</span><br><span class="line"></span><br><span class="line">ns1=ns1</span><br><span class="line">ns2=ns2</span><br><span class="line">br=br0</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;$ns1&quot;; then</span><br><span class="line">  ip netns del $ns1</span><br><span class="line">  echo &quot;Namespace $ns1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;$ns2&quot;; then</span><br><span class="line">  ip netns del $ns2</span><br><span class="line">  echo &quot;Namespace $ns1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip link show $br &amp;&gt;/dev/null; then</span><br><span class="line">  ip link del $br</span><br><span class="line">  echo &quot;接口 $br 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">sleep 2</span><br><span class="line"></span><br><span class="line">br_ns1=veth1-br</span><br><span class="line">br_ns2=veth2-br</span><br><span class="line">ns1_veth=veth1-ns</span><br><span class="line">ns2_veth=veth2-ns</span><br><span class="line">ns1_veth_vlan=veth1-ns-vlan</span><br><span class="line">ns2_veth_vlan=veth2-ns-vlan</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">创建 bridge 并启用 VLAN 过滤</span></span><br><span class="line">ip link add $br type bridge</span><br><span class="line">ip link set $br up</span><br><span class="line">ip link set $br type bridge vlan_filtering 1</span><br><span class="line">bridge vlan add dev $br vid 10 tagged self</span><br><span class="line">bridge vlan del dev $br vid 1 self # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">创建 Namespace 和 veth pair</span></span><br><span class="line">ip netns add $ns1</span><br><span class="line">ip netns add $ns2</span><br><span class="line">ip link add $ns1_veth type veth peer name $br_ns1</span><br><span class="line">ip link add $ns2_veth type veth peer name $br_ns2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">连接 bridge</span></span><br><span class="line">ip link set $br_ns1 master $br</span><br><span class="line">ip link set $br_ns2 master $br</span><br><span class="line">ip link set $br_ns1 up</span><br><span class="line">ip link set $br_ns2 up</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">bridge 靠近 ns1 一侧</span></span><br><span class="line">bridge vlan add dev $br_ns1 vid 10 pvid untagged</span><br><span class="line">bridge vlan del dev $br_ns1 vid 1  # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">bridge 靠近 ns2 一侧</span></span><br><span class="line">bridge vlan add dev $br_ns2 vid 10 pvid untagged</span><br><span class="line">bridge vlan del dev $br_ns2 vid 1  # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">ns1</span></span><br><span class="line">ip link set $ns1_veth netns $ns1</span><br><span class="line">ip netns exec $ns1 ip link set $ns1_veth up</span><br><span class="line">ip netns exec $ns1 ip addr add 192.168.10.1/24 dev $ns1_veth</span><br><span class="line">ip netns exec $ns1 ip link add link $ns1_veth name $ns1_veth_vlan type vlan id 10</span><br><span class="line">ip netns exec $ns1 ip addr add 10.10.0.1/24 dev $ns1_veth_vlan</span><br><span class="line">ip netns exec $ns1 ip link set $ns1_veth_vlan up</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">ns2</span></span><br><span class="line">ip link set $ns2_veth netns $ns2</span><br><span class="line">ip netns exec $ns2 ip link set $ns2_veth up</span><br><span class="line">ip netns exec $ns2 ip addr add 192.168.10.2/24 dev $ns2_veth</span><br><span class="line">ip netns exec $ns2 ip link add link $ns2_veth name $ns2_veth_vlan type vlan id 10</span><br><span class="line">ip netns exec $ns2 ip addr add 10.10.0.2/24 dev $ns2_veth_vlan</span><br><span class="line">ip netns exec $ns2 ip link set $ns2_veth_vlan up</span><br><span class="line"></span><br><span class="line">set +x</span><br></pre></td></tr></table></figure>
+<p>查看 bridge VLAN filter 表项：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">➜  ~ bridge vlan show</span><br><span class="line">port              vlan-id  </span><br><span class="line">br0               10</span><br><span class="line">veth1-br          10 PVID Egress Untagged</span><br><span class="line">veth2-br          10 PVID Egress Untagged</span><br></pre></td></tr></table></figure>
+<p>执行 <code>ping</code> 命令：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">➜  ~ ip netns exec ns1 ping -c1 192.168.10.2</span><br><span class="line">PING 192.168.10.2 (192.168.10.2) 56(84) bytes of data.</span><br><span class="line">64 bytes from 192.168.10.2: icmp_seq=1 ttl=64 time=0.479 ms</span><br><span class="line"></span><br><span class="line">--- 192.168.10.2 ping statistics ---</span><br><span class="line">1 packets transmitted, 1 received, 0% packet loss, time 0ms</span><br><span class="line">rtt min/avg/max/mdev = 0.479/0.479/0.479/0.000 ms</span><br></pre></td></tr></table></figure>
+<p>抓包结果就用画图来代替了：</p>
+<p><img
+src="https://pic1.imgdb.cn/item/687786a658cb8da5c8ba659a.png" /></p>
+<p>绿色这个 <code>untagged</code>
+端口（<code>veth1-br</code>）在接收到绿色的 <code>untagged</code>
+帧时，会放行，下一个抓包点（<code>br0</code>）观察到报文被带上 VLAN
+tag，且 VID 是 10，说明 <strong><code>untagged</code> 端口接收
+<code>untagged</code> 帧时会将 PVID 作为 VLAN ID，封装一个 VLAN
+tag</strong></p>
+<p>在 "交换机内部" 都是以 <code>tagged</code>
+帧的形式传递的，这可以通过观察进入和离开 <code>br0</code>
+的报文得出结论</p>
+<p>黄色这个 <code>untagged</code>
+端口（<code>veth2-br</code>）在发送黄色的 <code>tagged</code>
+帧时，会放行，下一个抓包点（<code>veth2-ns</code>）观察到报文没有 VLAN
+tag，说明 <strong><code>untagged</code> 端口发送 <code>tagged</code>
+帧时会剥除 VLAN tag</strong></p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td></td>
+<td></td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td></td>
+<td>根据端口 PVID 打标签（如 PVID=10 → 转为 VID 10）</td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td></td>
+<td>剥离标签（因需以原生帧发给主机）</td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>还有一个好玩的事情，如果把 bridge <code>br0</code> VID 修改为
+20，其余不变并重复实验，可以通信吗？这里就不列出来了，不然文章太长</p>
+<p>最后，依然使用这个网络拓扑，可以尝试着用 namespace 中两个 VLAN NIC
+来通信，可以发现，绿色这个 <code>untagged</code>
+端口（<code>veth1-br</code>）在接收到 <code>tagged</code> 帧时。当 VLAN
+tag 在 bridge VID
+列表内时才会放行，可以观察下一个抓包点（<code>br0</code>），说明
+<strong><code>untagged</code> 端口接收 <code>tagged</code> 帧时仅接受在
+bridge VID 列表中的帧</strong></p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td></td>
+<td>仅接受 VID 在端口 VID 列表中的帧</td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td></td>
+<td>根据端口 PVID 打标签（如 PVID=10 → 转为 VID 10）</td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td></td>
+<td>剥离标签（因需以原生帧发给主机）</td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<h2 id="第二个场景相同网段相同-vlan-id-通信">第二个场景：相同网段相同
+VLAN ID 通信</h2>
+<p>网络拓扑：</p>
+<p><img
+src="https://pic1.imgdb.cn/item/6877b3be58cb8da5c8bb02b1.png" /></p>
+<p>只是修改了通信的双方，由虚拟 NIC 变更为 VLAN NIC。但是这样之后 bridge
+外部便直接是 VLAN 报文，如果 bridge 两个靠近 namespace 的端口不修改为
+<code>tagged</code>，那么将无法正常通信</p>
+<p>考虑 ns1 发送请求的情况，请求到达 bridge 黄色端口
+<code>veth2-br</code> 之后，如果它是一个 <code>untagged</code>
+端口，那么从它出去的 egress 也会被剥除 VLAN tag，那么 <code>ns2</code>
+的通信就异常了；同样的道理当 ns2 返回响应时，响应到达 bridge 黄色端口
+<code>veth1-br</code> 之后，如果它也是一个 <code>untagged</code>
+端口，那么从它出去的 egress 也会被剥除 VLAN
+tag。所以为保证通信的正常，bridge 的两个靠近 namespace 的端口必须设置为
+<code>tagged</code> 端口</p>
+<p>部署环境的脚本：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#</span><span class="language-bash">!/bin/bash</span></span><br><span class="line"></span><br><span class="line">set -ex</span><br><span class="line"></span><br><span class="line">ns1=ns1</span><br><span class="line">ns2=ns2</span><br><span class="line">br=br0</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;$ns1&quot;; then</span><br><span class="line">  ip netns del $ns1</span><br><span class="line">  echo &quot;Namespace $ns1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;$ns2&quot;; then</span><br><span class="line">  ip netns del $ns2</span><br><span class="line">  echo &quot;Namespace $ns1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip link show $br &amp;&gt;/dev/null; then</span><br><span class="line">  ip link del $br</span><br><span class="line">  echo &quot;接口 $br 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">sleep 2</span><br><span class="line"></span><br><span class="line">br_ns1=veth1-br</span><br><span class="line">br_ns2=veth2-br</span><br><span class="line">ns1_veth=veth1-ns</span><br><span class="line">ns2_veth=veth2-ns</span><br><span class="line">ns1_veth_vlan=veth1-ns-vlan</span><br><span class="line">ns2_veth_vlan=veth2-ns-vlan</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">创建 bridge 并启用 VLAN 过滤</span></span><br><span class="line">ip link add $br type bridge</span><br><span class="line">ip link set $br up</span><br><span class="line">ip link set $br type bridge vlan_filtering 1</span><br><span class="line">bridge vlan add dev $br vid 10 tagged self</span><br><span class="line">bridge vlan del dev $br vid 1 self # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">创建 Namespace 和 veth pair</span></span><br><span class="line">ip netns add $ns1</span><br><span class="line">ip netns add $ns2</span><br><span class="line">ip link add $ns1_veth type veth peer name $br_ns1</span><br><span class="line">ip link add $ns2_veth type veth peer name $br_ns2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">连接 bridge</span></span><br><span class="line">ip link set $br_ns1 master $br</span><br><span class="line">ip link set $br_ns2 master $br</span><br><span class="line">ip link set $br_ns1 up</span><br><span class="line">ip link set $br_ns2 up</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">bridge 靠近 ns1 一侧</span></span><br><span class="line">bridge vlan add dev $br_ns1 vid 10 pvid tagged</span><br><span class="line">bridge vlan del dev $br_ns1 vid 1  # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">bridge 靠近 ns2 一侧</span></span><br><span class="line">bridge vlan add dev $br_ns2 vid 10 pvid tagged</span><br><span class="line">bridge vlan del dev $br_ns2 vid 1  # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">ns1</span></span><br><span class="line">ip link set $ns1_veth netns $ns1</span><br><span class="line">ip netns exec $ns1 ip link set $ns1_veth up</span><br><span class="line">ip netns exec $ns1 ip addr add 192.168.10.1/24 dev $ns1_veth</span><br><span class="line">ip netns exec $ns1 ip link add link $ns1_veth name $ns1_veth_vlan type vlan id 10</span><br><span class="line">ip netns exec $ns1 ip addr add 10.10.0.1/24 dev $ns1_veth_vlan</span><br><span class="line">ip netns exec $ns1 ip link set $ns1_veth_vlan up</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">ns2</span></span><br><span class="line">ip link set $ns2_veth netns $ns2</span><br><span class="line">ip netns exec $ns2 ip link set $ns2_veth up</span><br><span class="line">ip netns exec $ns2 ip addr add 192.168.10.2/24 dev $ns2_veth</span><br><span class="line">ip netns exec $ns2 ip link add link $ns2_veth name $ns2_veth_vlan type vlan id 10</span><br><span class="line">ip netns exec $ns2 ip addr add 10.10.0.2/24 dev $ns2_veth_vlan</span><br><span class="line">ip netns exec $ns2 ip link set $ns2_veth_vlan up</span><br><span class="line"></span><br><span class="line">set +x</span><br></pre></td></tr></table></figure>
+<p>查看 bridge VLAN filter 表项：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">➜  ~ bridge vlan show</span><br><span class="line">port              vlan-id  </span><br><span class="line">br0               10</span><br><span class="line">veth1-br          10 PVID</span><br><span class="line">veth2-br          10 PVID</span><br></pre></td></tr></table></figure>
+<p>执行 <code>ping</code> 命令：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">➜  ~ ip netns exec ns1 ping -c1 10.10.0.2</span><br><span class="line">PING 10.10.0.2 (10.10.0.2) 56(84) bytes of data.</span><br><span class="line">64 bytes from 10.10.0.2: icmp_seq=1 ttl=64 time=0.152 ms</span><br><span class="line"></span><br><span class="line">--- 10.10.0.2 ping statistics ---</span><br><span class="line">1 packets transmitted, 1 received, 0% packet loss, time 0ms</span><br><span class="line">rtt min/avg/max/mdev = 0.152/0.152/0.152/0.000 ms</span><br></pre></td></tr></table></figure>
+<p>抓包结果：</p>
+<p><img
+src="https://pic1.imgdb.cn/item/6877b3be58cb8da5c8bb02b2.png" /></p>
+<p>绿色这个 <code>tagged</code>
+端口（<code>veth1-br</code>）在接收到绿色的 <code>tagged</code>
+帧时，会放行，下一个抓包点（<code>br0</code>）观察到报文被带上 VLAN
+tag，且 VID 是 10，说明 <strong><code>tagged</code> 端口接收
+<code>tagged</code> 帧时仅会允许 bridge VID 列表中存在的 VLAN
+ID</strong>（可以试着修改 VLAN NIC 的 VLAN ID 或修改 bridge 的 VID
+得到这个结论，你可以抓包观察不在 VID 列表中的 VLAN 请求根本到达不了
+<code>br0</code> 以及后面 <code>ns2</code> 一侧，这里不列举了）</p>
+<p>黄色这个 <code>tagged</code>
+端口（<code>veth2-br</code>）在发送黄色的 <code>tagged</code>
+帧时，会放行，下一个抓包点（<code>veth2-ns</code>）观察到报文携带了原来的
+VLAN tag，说明 <strong><code>tagged</code> 端口发送 <code>tagged</code>
+帧时会保留 VLAN tag，并且只会发送给 VID
+匹配的端口</strong>（同样这里可以试着引入 namespace <code>ns3</code>
+并设置它的 VLAN ID 为其他，可以发现 <code>br0</code> 只会将 VLAN ID 10
+的请求转发给 <code>veth2-ns</code>）</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td>仅接受 VID 在端口 VID 列表中的帧</td>
+<td>仅接受 VID 在端口 VID 列表中的帧</td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td></td>
+<td>根据端口 pvid 打标签（如 pvid=10 → 转为 VID 10）</td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td>保留标签，仅转发给 VID 匹配的端口</td>
+<td>剥离标签（因需以原生帧发给主机）</td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>依然使用这个网络拓扑，可以尝试着用 namespace 中两个虚拟 NIC
+来通信，可以发现，绿色这个 <code>tagged</code>
+端口（<code>veth1-br</code>）在接收到 <code>untagged</code>
+帧时会放行，下一个抓包点（<code>br0</code>）观察到报文被带上 VLAN
+tag，且 VID 是 10，说明 <strong><code>tagged</code> 端口接收
+<code>untagged</code> 帧时加上 PVID 指定的 VLAN ID 标签</strong></p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th><strong>操作类型</strong></th>
+<th><strong>Tagged 端口</strong>（类比 Trunk/Hybrid）</th>
+<th><strong>Untagged 端口</strong>（类比 Access）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>接收 Tagged 帧</strong></td>
+<td>仅接受 VID 在端口 VID 列表中的帧</td>
+<td>仅接受 VID 在端口 VID 列表中的帧</td>
+</tr>
+<tr>
+<td><strong>接收 Untagged 帧</strong></td>
+<td>根据端口 PVID 打标签（如 PVID=10 → 转为 VID 10）</td>
+<td>根据端口 pvid 打标签（如 pvid=10 → 转为 VID 10）</td>
+</tr>
+<tr>
+<td><strong>发送 Tagged 帧</strong></td>
+<td>保留标签，仅转发给 VID 匹配的端口</td>
+<td>剥离标签（因需以原生帧发给主机）</td>
+</tr>
+<tr>
+<td><strong>发送 Untagged 帧</strong></td>
+<td>-</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<h2 id="对比场景不同网段不同-vlan-id-通信">对比场景：不同网段不同 VLAN
+ID 通信</h2>
+<p>网络拓扑如下：</p>
+<p><img
+src="https://pic1.imgdb.cn/item/6882f89e58cb8da5c8d95a40.png" /></p>
+<p>部署脚本：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br><span class="line">79</span><br><span class="line">80</span><br><span class="line">81</span><br><span class="line">82</span><br><span class="line">83</span><br><span class="line">84</span><br><span class="line">85</span><br><span class="line">86</span><br><span class="line">87</span><br><span class="line">88</span><br><span class="line">89</span><br><span class="line">90</span><br><span class="line">91</span><br><span class="line">92</span><br><span class="line">93</span><br><span class="line">94</span><br><span class="line">95</span><br><span class="line">96</span><br><span class="line">97</span><br><span class="line">98</span><br><span class="line">99</span><br><span class="line">100</span><br><span class="line">101</span><br><span class="line">102</span><br><span class="line">103</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#</span><span class="language-bash">!/bin/bash</span></span><br><span class="line"></span><br><span class="line">set -x</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;router&quot;; then</span><br><span class="line">  ip netns del router</span><br><span class="line">  echo &quot;Namespace router 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;sw1&quot;; then</span><br><span class="line">  ip netns del sw1</span><br><span class="line">  echo &quot;Namespace sw1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;sw2&quot;; then</span><br><span class="line">  ip netns del sw2</span><br><span class="line">  echo &quot;Namespace sw2 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;s1&quot;; then</span><br><span class="line">  ip netns del s1</span><br><span class="line">  echo &quot;Namespace s1 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">if ip netns show | grep -q &quot;s2&quot;; then</span><br><span class="line">  ip netns del s2</span><br><span class="line">  echo &quot;Namespace s2 已删除&quot;</span><br><span class="line">fi</span><br><span class="line"></span><br><span class="line">sleep 2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">创建路由器、交换机、服务器命名空间</span></span><br><span class="line">ip netns add router</span><br><span class="line">ip netns add sw1</span><br><span class="line">ip netns add sw2</span><br><span class="line">ip netns add s1</span><br><span class="line">ip netns add s2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">路由器 &lt;-&gt; 交换机链路</span></span><br><span class="line">ip link add r2sw1 type veth peer name sw1r</span><br><span class="line">ip link set r2sw1 netns router</span><br><span class="line">ip netns exec router ip link set r2sw1 up</span><br><span class="line">ip link set sw1r netns sw1</span><br><span class="line"></span><br><span class="line">ip link add r2sw2 type veth peer name sw2r</span><br><span class="line">ip link set r2sw2 netns router</span><br><span class="line">ip netns exec router ip link set r2sw2 up</span><br><span class="line">ip link set sw2r netns sw2</span><br><span class="line"></span><br><span class="line">ip netns exec router ip addr add 192.168.10.1/24 dev r2sw1</span><br><span class="line">ip netns exec router ip addr add 192.168.20.1/24 dev r2sw2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">交换机 &lt;-&gt; 服务器链路</span></span><br><span class="line">ip link add sw12s1 type veth peer name s1sw1</span><br><span class="line">ip link set sw12s1 netns sw1</span><br><span class="line">ip link set s1sw1 netns s1</span><br><span class="line"></span><br><span class="line">ip link add sw22s2 type veth peer name s2sw2</span><br><span class="line">ip link set sw22s2 netns sw2</span><br><span class="line">ip link set s2sw2 netns s2</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">SW1 配置</span></span><br><span class="line">ip netns exec sw1 ip link add br10 type bridge</span><br><span class="line">ip netns exec sw1 ip link set br10 type bridge vlan_filtering 1</span><br><span class="line">ip netns exec sw1 ip link set br10 up</span><br><span class="line">ip netns exec sw1 ip link set sw1r master br10</span><br><span class="line">ip netns exec sw1 ip link set sw1r up</span><br><span class="line">ip netns exec sw1 ip link set sw12s1 master br10</span><br><span class="line">ip netns exec sw1 ip link set sw12s1 up</span><br><span class="line">ip netns exec sw1 bridge vlan add vid 10 dev br10 pvid tagged self</span><br><span class="line">ip netns exec sw1 bridge vlan add dev sw1r vid 10 pvid untagged</span><br><span class="line">ip netns exec sw1 bridge vlan add dev sw12s1 vid 10 pvid untagged</span><br><span class="line">ip netns exec sw1 bridge vlan del dev br10 vid 1 self # 删除默认 VLAN</span><br><span class="line">ip netns exec sw1 bridge vlan del dev sw1r vid 1 # 删除默认 VLAN</span><br><span class="line">ip netns exec sw1 bridge vlan del dev sw12s1 vid 1 # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">SW2 配置</span></span><br><span class="line">ip netns exec sw2 ip link add br20 type bridge</span><br><span class="line">ip netns exec sw2 ip link set br20 type bridge vlan_filtering 1</span><br><span class="line">ip netns exec sw2 ip link set br20 up</span><br><span class="line">ip netns exec sw2 ip link set sw2r master br20</span><br><span class="line">ip netns exec sw2 ip link set sw2r up</span><br><span class="line">ip netns exec sw2 ip link set sw22s2 master br20</span><br><span class="line">ip netns exec sw2 ip link set sw22s2 up</span><br><span class="line">ip netns exec sw2 bridge vlan add vid 20 dev br20 pvid tagged self</span><br><span class="line">ip netns exec sw2 bridge vlan add dev sw2r vid 20 pvid untagged</span><br><span class="line">ip netns exec sw2 bridge vlan add dev sw22s2 vid 20 pvid untagged</span><br><span class="line">ip netns exec sw2 bridge vlan del dev br20 vid 1 self # 删除默认 VLAN</span><br><span class="line">ip netns exec sw2 bridge vlan del dev sw2r vid 1 # 删除默认 VLAN</span><br><span class="line">ip netns exec sw2 bridge vlan del dev sw22s2 vid 1 # 删除默认 VLAN</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">服务器 S1</span></span><br><span class="line">ip netns exec s1 ip addr add 192.168.10.2/24 dev s1sw1</span><br><span class="line">ip netns exec s1 ip link set s1sw1 up</span><br><span class="line">ip netns exec s1 ip route add default via 192.168.10.1</span><br><span class="line"><span class="meta"></span></span><br><span class="line"><span class="meta"># </span><span class="language-bash">服务器 S2</span></span><br><span class="line">ip netns exec s2 ip addr add 192.168.20.2/24 dev s2sw2</span><br><span class="line">ip netns exec s2 ip link set s2sw2 up</span><br><span class="line">ip netns exec s2 ip route add default via 192.168.20.1</span><br><span class="line"></span><br><span class="line">set +x</span><br><span class="line"></span><br></pre></td></tr></table></figure>
+<p>执行命令：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">➜  ~ ip netns exec s1 ping -c1 192.168.20.2</span><br><span class="line">PING 192.168.20.2 (192.168.20.2) 56(84) bytes of data.</span><br><span class="line">64 bytes from 192.168.20.2: icmp_seq=1 ttl=63 time=0.256 ms</span><br><span class="line"></span><br><span class="line">--- 192.168.20.2 ping statistics ---</span><br><span class="line">1 packets transmitted, 1 received, 0% packet loss, time 0ms</span><br><span class="line">rtt min/avg/max/mdev = 0.256/0.256/0.256/0.000 ms</span><br></pre></td></tr></table></figure>
+<p>之所以不同 VLAN ID 都可以通信，其实是因为 VLAN ID 只在 sw1、 sw2 两个
+namespace 内部使用</p>
+<p>抓包结果、结论与上节相同，不再重复，该实验仅作对比</p>
+
+    </article>
+    <!-- license -->
+        <div class="license-wrapper">
+            <p>Author：<a href="https://horbyn.github.io">Horbyn</a>
+            <p>Link：<a href="https://horbyn.github.io/2025/07/17/virt-1/">https://horbyn.github.io/2025/07/17/virt-1/</a>
+            <p>Publish date：<a href="https://horbyn.github.io/2025/07/17/virt-1/">July 17th 2025, 10:47:23 pm</a>
+            <p>Update date：<a href="https://horbyn.github.io/2025/07/17/virt-1/">December 3rd 2026, 8:27:55 pm</a>
+            <p>License：本文采用<a rel="license noopener" target="_blank" href="http://creativecommons.org/licenses/by-nc/4.0/">知识共享署名-非商业性使用 4.0 国际许可协议</a>进行许可</p>
+        </div>
+    <!-- paginator -->
+    <ul class="post-paginator">
+        <li class="next">
+                <div class="nextSlogan">Next Post</div>
+                <a href="/2025/07/24/virt-3/" title="KVM 集群部署">
+                    <div class="nextTitle">KVM 集群部署</div>
+                </a>
+        </li>
+        <li class="previous">
+                <div class="prevSlogan">Previous Post</div>
+                <a href="/2025/07/15/virt-2/" title="安装 Ubuntu">
+                    <div class="prevTitle">安装 Ubuntu</div>
+                </a>
+        </li>
+    </ul>
+    <!-- comment -->
+        <div class="post-comment">
+            <!-- 来必力 City 版安装代码 -->
+
+            
+            
+            
+            <!-- utteranc评论 -->
+
+            <!-- partial('_partial/comment/changyan') -->
+            <!--PC版-->
+
+            
+            
+            
+        </div>
+    <!-- timeliness note -->
+    <!-- idea from: https://hexo.fluid-dev.com/posts/hexo-injector/#%E6%96%87%E7%AB%A0%E6%97%B6%E6%95%88%E6%80%A7%E6%8F%90%E7%A4%BA -->
+    <!-- Mathjax -->
+</main>
+
+                <!-- profile -->
+            </div>
+            <footer class="footer footer-unloaded">
+    <!-- social  -->
+        <div class="social">
+                            <a href="mailto:horbyn@outlook.com" class="iconfont-archer email" title="email" ></a>
+                <a href="https://github.com/horbyn" class="iconfont-archer github" target="_blank" title="github"></a>
+                <span class="iconfont-archer wechat" title="wechat">
+                    <img class="profile-qr" src="/assets/example_qr.jpg" />
+                </span>
+
+        </div>
+    <!-- powered by Hexo  -->
+    <div class="copyright">
+        <span id="hexo-power">Powered by <a href="https://hexo.io/" target="_blank">Hexo</a></span><span class="iconfont-archer power">&#xe635;</span><span id="theme-info">theme <a href="https://github.com/fi3ework/hexo-theme-archer" target="_blank">Archer</a></span>
+    </div>
+    <!-- website approve for Chinese user -->
+    <!-- 不蒜子  -->
+        <div class="busuanzi-container">
+                <span id="busuanzi_container_site_pv">PV: <span id="busuanzi_value_site_pv"></span> :)</span>
+        </div>
+</footer>
+
+        </div>
+        <!-- toc -->
+            <div class="toc-wrapper toc-wrapper-loding" style=    top:50vh;
+>
+                <div class="toc-catalog">
+                    <span class="iconfont-archer catalog-icon">&#xe613;</span><span>CATALOG</span>
+                </div>
+                <ol class="toc"><li class="toc-item toc-level-2"><a class="toc-link" href="#linux-bridge"><span class="toc-number">1.</span> <span class="toc-text">Linux bridge</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%9E%E9%AA%8C%E9%AA%8C%E8%AF%81"><span class="toc-number">2.</span> <span class="toc-text">实验验证</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%9E%E9%AA%8C%E5%9C%BA%E6%99%AF%E4%B8%8E%E7%BB%93%E8%AE%BA"><span class="toc-number">3.</span> <span class="toc-text">实验场景与结论</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%B8%80%E4%B8%AA%E5%9C%BA%E6%99%AF%E7%9B%B8%E5%90%8C%E7%BD%91%E6%AE%B5-untagged-%E5%B8%A7%E9%80%9A%E4%BF%A1"><span class="toc-number">4.</span> <span class="toc-text">第一个场景：相同网段
+untagged 帧通信</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E7%AC%AC%E4%BA%8C%E4%B8%AA%E5%9C%BA%E6%99%AF%E7%9B%B8%E5%90%8C%E7%BD%91%E6%AE%B5%E7%9B%B8%E5%90%8C-vlan-id-%E9%80%9A%E4%BF%A1"><span class="toc-number">5.</span> <span class="toc-text">第二个场景：相同网段相同
+VLAN ID 通信</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AF%B9%E6%AF%94%E5%9C%BA%E6%99%AF%E4%B8%8D%E5%90%8C%E7%BD%91%E6%AE%B5%E4%B8%8D%E5%90%8C-vlan-id-%E9%80%9A%E4%BF%A1"><span class="toc-number">6.</span> <span class="toc-text">对比场景：不同网段不同 VLAN
+ID 通信</span></a></li></ol>
+            </div>
+        <!-- sidebar -->
+        <div class="sidebar sidebar-hide">
+    <ul class="sidebar-tabs sidebar-tabs-active-0">
+        <li class="sidebar-tab-archives"><span class="iconfont-archer">&#xe67d;</span><span class="tab-name">Archive</span></li>
+        <li class="sidebar-tab-tags"><span class="iconfont-archer">&#xe61b;</span><span class="tab-name">Tag</span></li>
+        <li class="sidebar-tab-categories"><span class="iconfont-archer">&#xe666;</span><span class="tab-name">Cate</span></li>
+    </ul>
+    <div class="sidebar-content sidebar-content-show-archive">
+        <div class="sidebar-panel-archives">
+    <!-- 在 ejs 中将 archive 按照时间排序 -->
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+    <div class="total-and-search">
+        <div class="total-archive">
+        Total : 35
+        </div>
+        <!-- search  -->
+    </div>
+    <div class="post-archive">
+            <div class="archive-year"> 2026 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/10</span>
+            <a class="archive-post-title" href="/2026/12/10/trans-5/">C++ 中惯用的事件循环（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/03</span>
+            <a class="archive-post-title" href="/2026/12/03/trans-4/">eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/02</span>
+            <a class="archive-post-title" href="/2026/12/02/trans-3/">GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2025 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/27</span>
+            <a class="archive-post-title" href="/2025/07/27/virt-4/">部署 HAProxy + Keepalived</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/24</span>
+            <a class="archive-post-title" href="/2025/07/24/virt-3/">KVM 集群部署</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/17</span>
+            <a class="archive-post-title" href="/2025/07/17/virt-1/">Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/15</span>
+            <a class="archive-post-title" href="/2025/07/15/virt-2/">安装 Ubuntu</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">06/14</span>
+            <a class="archive-post-title" href="/2025/06/14/ebpf-1/">通过 libbpf-bootstrap 创建 CO-RE eBPF 项目</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/02</span>
+            <a class="archive-post-title" href="/2025/03/02/github-index/">美化 Github 主页</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/10</span>
+            <a class="archive-post-title" href="/2025/02/10/hoo-8/">「从零到一」内置命令</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/07</span>
+            <a class="archive-post-title" href="/2025/02/07/hoo-7/">「从零到一」文件系统</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/05</span>
+            <a class="archive-post-title" href="/2025/02/05/hoo-6/">「从零到一」设备驱动</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/04</span>
+            <a class="archive-post-title" href="/2025/02/04/hoo-5/">「从零到一」调度机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/01</span>
+            <a class="archive-post-title" href="/2025/02/01/hoo-4/">「从零到一」中断机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/30</span>
+            <a class="archive-post-title" href="/2025/01/30/hoo-3/">「从零到一」内存管理</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/07</span>
+            <a class="archive-post-title" href="/2025/01/07/hoo-2/">「从零到一」内核引导与加载</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/02</span>
+            <a class="archive-post-title" href="/2025/01/02/hoo-1/">「从零到一」实现一个 x86 的内核</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2024 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">10/23</span>
+            <a class="archive-post-title" href="/2024/10/23/privilege/">关于 x86 特权级这种保护机制</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2023 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">11/01</span>
+            <a class="archive-post-title" href="/2023/11/01/live-1/">ARM 模拟 x86 环境不能直接使用 gdb 调试的解决方案</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2022 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">05/28</span>
+            <a class="archive-post-title" href="/2022/05/28/trans-2/">x86 AT&T 汇编快速入门（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-11/">⌈xv6-fall2021⌋ MIT 6.828 巡礼</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-10/">⌈xv6-fall2021⌋ lab 10：mmap</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/17</span>
+            <a class="archive-post-title" href="/2022/04/17/xv6-9/">⌈xv6-fall2021⌋ lab 9：file system</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/15</span>
+            <a class="archive-post-title" href="/2022/04/15/xv6-8/">⌈xv6-fall2021⌋ lab 8：locks</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/11</span>
+            <a class="archive-post-title" href="/2022/04/11/xv6-7/">⌈xv6-fall2021⌋ lab 7：networking</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/05</span>
+            <a class="archive-post-title" href="/2022/04/05/xv6-6/">⌈xv6-fall2021⌋ lab 6：Multithreading</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/04</span>
+            <a class="archive-post-title" href="/2022/04/04/xv6-5/">⌈xv6-fall2021⌋ lab 5：COW</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/trans-1/">RISC-V 调用约定（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/xv6-4/">⌈xv6-fall2021⌋ lab 4：Traps</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/25</span>
+            <a class="archive-post-title" href="/2022/03/25/xv6-3/">⌈xv6-fall2021⌋ lab 3：Page tables</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/16</span>
+            <a class="archive-post-title" href="/2022/03/16/xv6-2/">⌈xv6-fall2021⌋ lab 2：System calls</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/14</span>
+            <a class="archive-post-title" href="/2022/03/14/winsock/">Winsock 实现一个端到端通信软件</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/28</span>
+            <a class="archive-post-title" href="/2022/02/28/xv6-1/">⌈xv6-fall2021⌋ lab 1：Xv6 and Unix utilities</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/25</span>
+            <a class="archive-post-title" href="/2022/02/25/xv6-0/">⌈xv6-fall2021⌋ MIT 6.828 环境配置</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/22</span>
+            <a class="archive-post-title" href="/2022/02/22/hello-world/">Hello world</a>
+        </li>
+            </ul>
+    </div>
+</div>
+
+        <div class="sidebar-panel-tags">
+    <div class="sidebar-tags-name">
+            <span class="sidebar-tag-name" data-tags="Blogs">
+                <span class="iconfont-archer">&#xe606;</span>
+                Blogs
+            </span>
+            <span class="sidebar-tag-name" data-tags="eBPF">
+                <span class="iconfont-archer">&#xe606;</span>
+                eBPF
+            </span>
+            <span class="sidebar-tag-name" data-tags="hoo">
+                <span class="iconfont-archer">&#xe606;</span>
+                hoo
+            </span>
+            <span class="sidebar-tag-name" data-tags="translation">
+                <span class="iconfont-archer">&#xe606;</span>
+                translation
+            </span>
+            <span class="sidebar-tag-name" data-tags="env">
+                <span class="iconfont-archer">&#xe606;</span>
+                env
+            </span>
+            <span class="sidebar-tag-name" data-tags="虚拟化">
+                <span class="iconfont-archer">&#xe606;</span>
+                虚拟化
+            </span>
+            <span class="sidebar-tag-name" data-tags="mit6.828">
+                <span class="iconfont-archer">&#xe606;</span>
+                mit6.828
+            </span>
+            <span class="sidebar-tag-name" data-tags="winsock">
+                <span class="iconfont-archer">&#xe606;</span>
+                winsock
+            </span>
+    </div>
+    <div class="iconfont-archer sidebar-tags-empty">&#xe678;</div>
+    <div class="tag-load-fail" style="display: none; color: #ccc; font-size: 0.6rem;">
+        缺失模块，请参考主题文档进行安装配置：https://github.com/fi3ework/hexo-theme-archer#%E5%AE%89%E8%A3%85%E4%B8%BB%E9%A2%98
+    </div> 
+    <div class="sidebar-tags-list"></div>
+</div>
+
+        <div class="sidebar-panel-categories">
+    <div class="sidebar-categories-name">
+        <span class="sidebar-category-name" data-categories="KERNEL">
+            <span class="iconfont-archer">&#xe60a;</span>
+            KERNEL
+        </span>
+        <span class="sidebar-category-name" data-categories="LIVEHOOD">
+            <span class="iconfont-archer">&#xe60a;</span>
+            LIVEHOOD
+        </span>
+    </div>
+    <div class="iconfont-archer sidebar-categories-empty">&#xe678;</div>
+    <div class="sidebar-categories-list"></div>
+</div>
+
+    </div>
+</div>
+
+        <!-- site-meta -->
+        <script>
+    var siteMetaRoot = "/"
+    if (siteMetaRoot === "undefined") {
+        siteMetaRoot = '/'
+    }
+    var siteMeta = {
+        url: "https://horbyn.github.io",
+        root: siteMetaRoot,
+        author: "Horbyn"
+    }
+</script>
+
+        <!-- import experimental options here -->
+        <!-- Custom Font -->
+
+        <!-- main func -->
+        <script src="/scripts/main.js"></script>
+        <!-- fancybox -->
+        <script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.umd.js" onload="window.Fancybox.bind('[data-fancybox]')" defer></script>
+        <!-- algolia -->
+        <!-- busuanzi -->
+            <script src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js" async></script>
+        <!-- async load share.js -->
+            <script src="/scripts/share.js" async></script>
+        <!-- mermaid -->
+    </body>
+</html>

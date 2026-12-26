@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+    <!-- title -->
+<!-- keywords -->
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="author" content="Horbyn">
+    <meta name="renderer" content="webkit">
+    <meta name="copyright" content="Horbyn">
+        <meta name="keywords" content="hexo,hexo-theme,hexo-blog">
+    <meta name="description" content="">
+    <meta name="description" content="介绍 Linux 内核的 GRO、GSO、TSO、LRO 卸载机制，以及 XDP 程序为何要了解它们">
+<meta property="og:type" content="article">
+<meta property="og:title" content="GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）">
+<meta property="og:url" content="https://horbyn.github.io/2026/12/02/trans-3/">
+<meta property="og:site_name">
+<meta property="og:description" content="介绍 Linux 内核的 GRO、GSO、TSO、LRO 卸载机制，以及 XDP 程序为何要了解它们">
+<meta property="og:locale" content="en_US">
+<meta property="article:published_time" content="2026-12-02T12:08:14.000Z">
+<meta property="article:modified_time" content="2026-12-19T16:03:28.241Z">
+<meta property="article:author" content="Horbyn">
+<meta property="article:tag" content="translation">
+<meta name="twitter:card" content="summary">
+    <meta http-equiv="Cache-control" content="no-cache">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <link rel="icon" href="/avatar/link.PNG">
+    <title>GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文） · HorbynzZ</title>
+    <!-- /*! loadCSS. [c]2017 Filament Group, Inc. MIT License */
+/* This file is meant as a standalone workflow for
+- testing support for link[rel=preload]
+- enabling async CSS loading in browsers that do not support rel=preload
+- applying rel preload css once loaded, whether supported or not.
+*/ -->
+<script>
+    (function (w) {
+        'use strict'
+        // rel=preload support test
+        if (!w.loadCSS) {
+            w.loadCSS = function () {}
+        }
+        // define on the loadCSS obj
+        var rp = (loadCSS.relpreload = {})
+        // rel=preload feature support test
+        // runs once and returns a function for compat purposes
+        rp.support = (function () {
+            var ret
+            try {
+                ret = w.document.createElement('link').relList.supports('preload')
+            } catch (e) {
+                ret = false
+            }
+            return function () {
+                return ret
+            }
+        })()
+
+        // if preload isn't supported, get an asynchronous load by using a non-matching media attribute
+        // then change that media back to its intended value on load
+        rp.bindMediaToggle = function (link) {
+            // remember existing media attr for ultimate state, or default to 'all'
+            var finalMedia = link.media || 'all'
+
+            function enableStylesheet() {
+                link.media = finalMedia
+            }
+
+            // bind load handlers to enable media
+            if (link.addEventListener) {
+                link.addEventListener('load', enableStylesheet)
+            } else if (link.attachEvent) {
+                link.attachEvent('onload', enableStylesheet)
+            }
+
+            // Set rel and non-applicable media type to start an async request
+            // note: timeout allows this to happen async to let rendering continue in IE
+            setTimeout(function () {
+                link.rel = 'stylesheet'
+                link.media = 'only x'
+            })
+            // also enable media after 3 seconds,
+            // which will catch very old browsers (android 2.x, old firefox) that don't support onload on link
+            setTimeout(enableStylesheet, 3000)
+        }
+
+        // loop through link elements in DOM
+        rp.poly = function () {
+            // double check this to prevent external calls from running
+            if (rp.support()) {
+                return
+            }
+            var links = w.document.getElementsByTagName('link')
+            for (var i = 0; i < links.length; i++) {
+                var link = links[i]
+                // qualify links to those with rel=preload and as=style attrs
+                if (
+                    link.rel === 'preload' &&
+                    link.getAttribute('as') === 'style' &&
+                    !link.getAttribute('data-loadcss')
+                ) {
+                    // prevent rerunning on link
+                    link.setAttribute('data-loadcss', true)
+                    // bind listeners to toggle media back
+                    rp.bindMediaToggle(link)
+                }
+            }
+        }
+
+        // if unsupported, run the polyfill
+        if (!rp.support()) {
+            // run once at least
+            rp.poly()
+
+            // rerun poly on an interval until onload
+            var run = w.setInterval(rp.poly, 500)
+            if (w.addEventListener) {
+                w.addEventListener('load', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            } else if (w.attachEvent) {
+                w.attachEvent('onload', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            }
+        }
+
+        // commonjs
+        if (typeof exports !== 'undefined') {
+            exports.loadCSS = loadCSS
+        } else {
+            w.loadCSS = loadCSS
+        }
+    })(typeof global !== 'undefined' ? global : this)
+</script>
+
+    <style type="text/css">
+    @font-face {
+        font-family: 'Oswald-Regular';
+        src: url("/font/Oswald-Regular.ttf");
+    }
+
+    body {
+        margin: 0;
+    }
+
+    header,
+    footer,
+    .footer-fixed-btn,
+    .sidebar,
+    .container,
+    .site-intro-meta,
+    .toc-wrapper {
+        display: none;
+    }
+
+    .site-intro {
+        position: relative;
+        z-index: 3;
+        width: 100%;
+        /* height: 50vh; */
+        overflow: hidden;
+    }
+
+    .site-intro-placeholder {
+        position: absolute;
+        z-index: -2;
+        top: 0;
+        left: 0;
+        width: calc(100% + 300px);
+        height: 100%;
+        background: repeating-linear-gradient(
+            -45deg,
+            #444 0,
+            #444 80px,
+            #333 80px,
+            #333 160px
+        );
+        background-position: center center;
+        transform: translate3d(-226px, 0, 0);
+        animation: gradient-move 2.5s ease-out 0s infinite;
+    }
+
+    @keyframes gradient-move {
+        0% {
+            transform: translate3d(-226px, 0, 0);
+        }
+        100% {
+            transform: translate3d(0, 0, 0);
+        }
+    }
+</style>
+
+    <link id="stylesheet-fancybox" rel="preload" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-base" rel="preload" href="/css/style.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-mobile" rel="preload" href="/css/mobile.css" as="style" onload="this.onload=null;this.rel='stylesheet';this.media='screen and (max-width: 960px)'">
+    <link id="stylesheet-theme-dark" rel="preload" href="/css/dark.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js" as="script">
+    <link rel="preload" href="/scripts/main.js" as="script">
+    <link rel="preload" href="/font/Oswald-Regular.ttf" as="font" crossorigin>
+    <link rel="preload" href="https://at.alicdn.com/t/font_327081_1dta1rlogw17zaor.woff" as="font" crossorigin>
+    <!-- algolia -->
+    <!-- 百度统计  -->
+    <!-- 谷歌统计  -->
+    <!-- Google tag (gtag.js) -->
+<meta name="generator" content="Hexo 6.0.0"></head>
+
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
+    <script type="text/javascript">
+        if (typeof window.$ == undefined) {
+            console.warn('jquery load from jsdelivr failed, will load local script')
+            document.write('<script src="/lib/jquery.min.js" />')
+        }
+    </script>
+        <body class="post-body">
+        <!-- header -->
+        <header class="header header-mobile">
+    <!-- top read progress line -->
+    <div class="header-element">
+        <div class="read-progress"></div>
+    </div>
+    <!-- sidebar menu button -->
+    <div class="header-element">
+        <div class="header-sidebar-menu">
+            <div style="padding-left: 1px;">&#xe775;</div>
+        </div>
+    </div>
+    <!-- header actions -->
+    <div class="header-actions">
+        <!-- theme mode switch button -->
+        <span class="header-theme-btn header-element">
+            <i class="fas fa-adjust"></i>
+        </span>
+        <!-- back to home page text -->
+        <span class="home-link header-element">
+            <a href="/">Horbynz hub</a>
+        </span>
+    </div>
+    <!-- toggle banner -->
+    <div class="banner">
+        <div class="blog-title header-element">
+            <a href="/">Horbynz hub</a>
+        </div>
+        <div class="post-title header-element">
+            <a href="#" class="post-name">GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）</a>
+        </div>
+    </div>
+</header>
+
+        <!-- fixed footer -->
+        <footer class="footer-fixed">
+    <!-- donate button -->
+
+    <!-- back to top button -->
+    <div class="footer-fixed-btn footer-fixed-btn--hidden back-top">
+        <div>&#xe639;</div>
+    </div>
+</footer>
+
+        <!-- wrapper -->
+        <div class="wrapper">
+            <div class="site-intro" style="    height:50vh;
+">
+    <!-- 主页  -->
+    <!-- 404页  -->
+    <div class="site-intro-placeholder"></div>
+    <div class="site-intro-img" style="background-image: url(/intro/post-bg.png)"></div>
+    <div class="site-intro-meta">
+        <!-- 标题  -->
+        <h1 class="intro-title">
+            <!-- 主页  -->
+                GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）
+            <!-- 404 -->
+        </h1>
+        <!-- 副标题 -->
+        <p class="intro-subtitle">
+            <!-- 主页副标题  -->
+            <!-- 404 -->
+        </p>
+        <!-- 文章页 meta -->
+            <div class="post-intros">
+                <!-- 文章页标签  -->
+                    <div class="post-intro-tags" >
+        <a class="post-tag" href="javascript:void(0);" data-tags="translation">translation</a>
+</div>
+
+                <!-- 文章字数统计 -->
+                    <div class="post-intro-read">
+                        <span>Word count: <span class="post-count word-count">4.4k</span>Reading time: <span class="post-count reading-time">16 min</span></span>
+                    </div>
+                <div class="post-intro-meta">
+                    <!-- 撰写日期 -->
+                    <span class="iconfont-archer post-intro-calander">&#xe676;</span>
+                    <span class="post-intro-time">2026/12/02</span>
+                    <!-- busuanzi -->
+                        <span id="busuanzi_container_page_pv" class="busuanzi-pv">
+                            <span class="iconfont-archer post-intro-busuanzi">&#xe602;</span>
+                            <span id="busuanzi_value_page_pv"></span>
+                        </span>
+                    <!-- 文章分享 -->
+                    <span class="share-wrapper">
+                        <span class="iconfont-archer share-icon">&#xe71d;</span>
+                        <span class="share-text">Share</span>
+                        <ul class="share-list">
+                            <li class="iconfont-archer share-qr" data-type="qr">&#xe75b;
+                                <div class="share-qrcode"></div>
+                            </li>
+                            <li class="iconfont-archer" data-type="weibo">&#xe619;</li>
+                            <li class="iconfont-archer" data-type="qzone">&#xe62e;</li>
+                            <li class="iconfont-archer" data-type="twitter">&#xe634;</li>
+                            <li class="iconfont-archer" data-type="facebook">&#xe67a;</li>
+                        </ul>
+                    </span>
+                </div>
+            </div>
+    </div>
+</div>
+
+            <script>
+  // get user agent
+  function getBrowserVersions() {
+    var u = window.navigator.userAgent
+    return {
+      userAgent: u,
+      trident: u.indexOf('Trident') > -1, //IE内核
+      presto: u.indexOf('Presto') > -1, //opera内核
+      webKit: u.indexOf('AppleWebKit') > -1, //苹果、谷歌内核
+      gecko: u.indexOf('Gecko') > -1 && u.indexOf('KHTML') == -1, //火狐内核
+      mobile: !!u.match(/AppleWebKit.*Mobile.*/), //是否为移动终端
+      ios: !!u.match(/\(i[^;]+;( U;)? CPU.+Mac OS X/), //ios终端
+      android: u.indexOf('Android') > -1 || u.indexOf('Linux') > -1, //android终端或者uc浏览器
+      iPhone: u.indexOf('iPhone') > -1 || u.indexOf('Mac') > -1, //是否为iPhone或者安卓QQ浏览器
+      iPad: u.indexOf('iPad') > -1, //是否为iPad
+      webApp: u.indexOf('Safari') == -1, //是否为web应用程序，没有头部与底部
+      weixin: u.indexOf('MicroMessenger') == -1, //是否为微信浏览器
+      uc: u.indexOf('UCBrowser') > -1, //是否为android下的UC浏览器
+    }
+  }
+  var browser = {
+    versions: getBrowserVersions(),
+  }
+  console.log('userAgent: ' + browser.versions.userAgent)
+
+  // callback
+  function fontLoaded() {
+    console.log('font loaded')
+    if (document.getElementsByClassName('site-intro-meta')) {
+      document
+        .getElementsByClassName('intro-title')[0]
+        .classList.add('intro-fade-in')
+      document
+        .getElementsByClassName('intro-subtitle')[0]
+        .classList.add('intro-fade-in')
+      var postIntros = document.getElementsByClassName('post-intros')[0]
+      if (postIntros) {
+        postIntros.classList.add('post-fade-in')
+      }
+    }
+  }
+
+  // UC不支持跨域，所以直接显示
+  function asyncCb() {
+    if (browser.versions.uc) {
+      console.log('UCBrowser')
+      fontLoaded()
+    } else {
+      WebFont.load({
+        custom: {
+          families: ['Oswald-Regular'],
+        },
+        loading: function () {
+          // 所有字体开始加载
+          // console.log('font loading');
+        },
+        active: function () {
+          // 所有字体已渲染
+          fontLoaded()
+        },
+        inactive: function () {
+          // 字体预加载失败，无效字体或浏览器不支持加载
+          console.log('inactive: timeout')
+          fontLoaded()
+        },
+        timeout: 5000, // Set the timeout to two seconds
+      })
+    }
+  }
+
+  function asyncErr() {
+    console.warn('script load from CDN failed, will load local script')
+  }
+
+  // load webfont-loader async, and add callback function
+  function async(u, cb, err) {
+    var d = document,
+      t = 'script',
+      o = d.createElement(t),
+      s = d.getElementsByTagName(t)[0]
+    o.src = u
+    if (cb) {
+      o.addEventListener(
+        'load',
+        function (e) {
+          cb(null, e)
+        },
+        false
+      )
+    }
+    if (err) {
+      o.addEventListener(
+        'error',
+        function (e) {
+          err(null, e)
+        },
+        false
+      )
+    }
+    s.parentNode.insertBefore(o, s)
+  }
+
+  var asyncLoadWithFallBack = function (arr, success, reject) {
+    var currReject = function () {
+      reject()
+      arr.shift()
+      if (arr.length) async(arr[0], success, currReject)
+    }
+
+    async(arr[0], success, currReject)
+  }
+
+  asyncLoadWithFallBack(
+    [
+      'https://cdn.jsdelivr.net/npm/webfontloader@1.6.28/webfontloader.min.js',
+      'https://cdn.bootcss.com/webfont/1.6.28/webfontloader.js',
+      "/lib/webfontloader.min.js",
+    ],
+    asyncCb,
+    asyncErr
+  )
+</script>
+
+            <img class="loading" src="/assets/loading.svg" style="display: block; margin: 6rem auto 0 auto; width: 6rem; height: 6rem;" alt="loading">
+            <div class="container container-unloaded">
+                <main class="main post-page">
+    <article class="article-entry">
+        <blockquote>
+<p>原文地址：<a
+target="_blank" rel="noopener" href="https://medium.com/@nishujangra27/gro-gso-tso-lro-how-the-linux-kernel-cheats-bd715defe9ea">GRO,
+GSO, TSO, LRO — How the Linux Kernel Cheats</a></p>
+</blockquote>
+<p>这是 <strong>Linux 网络协议栈</strong> 系列第三篇，<a
+target="_blank" rel="noopener" href="https://medium.com/@nishujangra27/list/linux-networking-stack-66220ca6e5a3">Medium</a>
+有之前的文章</p>
+<p>在万兆网络环境中，每个数据包以 1500 字节 MTU 为单位，NIC 大概每秒钟向
+CPU 转发 83 万个。每个数据包都需要分配
+<code>sk_buff</code>、解析首部、进行 conntrack
+的查找、进行路由决策、封装 socket
+对象。把这些工作摞起来之后，你实际上不是在跑一个服务器，而是在执行一个偶尔会做一些服务器相关工作的包处理循环</p>
+<p>内核实际上无法每秒在协议栈上为每个 CPU 处理约 83
+万次所有数据包的遍历，所以只能作弊了</p>
+<p>GRO，GSO，TSO 和 LRO 就是它的手段。这让内核（或者 NIC
+硬件）批量工作以便每秒钟不需要真正耗费约 83
+万次遍历每个数据包，取而代之减少到约 2
+万次。但仍保证在网线这里依然是单独的 1500
+字节的帧，就像内核什么事都没做</p>
+<p>本文主要讨论这种作弊是如何运作的，在哪些情况下会失效，以及在你编写
+XDP 程序时为什么这点尤为重要</p>
+<h1 id="核心思想">核心思想</h1>
+<p>本文谈及的每种 offload 机制（<em>译者注：中文语料库一般译为
+"卸载"，我认为有点让人摸不着头脑了，这里本意是把 Linux（软件）负责的工作
+"放权" 给一个专用的硬件负责，因此后文 offload
+不译</em>）均是同一个视角下的变种：<strong>瓶颈是 per-packet
+开销，而不是 per-byte 开销</strong></p>
+<p><code>sk_buff</code> 的分配涉及：所有数据包首部的解析逻辑、查找
+conntrack 状态、构造一个 socket 对象 ——
+所有这些开销都是每个数据包产生一次，而不是每个字节产生一次。如果你可以让每个数据包携带更多的字节数量，那么你就可以减少这里的
+per-packet 开销</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*Zxlv3RRrldWT182ygYYMmA.png" /></p>
+<p>注意：网线上仍然发送了一个 1500 字节的数据包，offload
+不会改变网络上的传输介质，只是在软件层面上决定了什么时候、在哪里对一个数据包进行分段（segmentation）与合并（coalescing）</p>
+<h1 id="tsotcp-segmentation-offload">TSO——TCP Segmentation Offload</h1>
+<p>TSO 是发送端进行的事情，它将分段从内核转移到让 NIC 硬件负责</p>
+<p>假设你的应用层程序调用 <code>write(fd, buf, 65536)</code> —— 将 64KB
+写入一个 TCP socket</p>
+<p>没有 TSO 的时候，内核 TCP 层会调用
+<code>tcp_write_xmit()</code>，这会遍历整个发送缓冲区，然后构造 43
+个单独的 MSS 大小的帧（MSS 在 IPv4 上通常是 1460
+字节）。每个帧都会在前面封装一个 TCP 首部、一个 IP 首部，然后写入驱动的
+TX ring。驱动再一个一个帧地转发给 NIC，因此最终一个 <code>write()</code>
+会对应 43 个网络上单独的帧</p>
+<p>有 TSO 的时候，内核向 NIC 提交整个 64KB 的缓冲区，整份数据只带一个
+TCP 首部。由 NIC 负责将它拆分为 43 个 MSS
+大小的帧，并为每个片段标记正确的序列号、校验和以及 IP 长度</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*DHSrIvss7Ha9tOSA6FDcAA.png" /></p>
+<p>内核构造数据包首部仅耗费一次开销，而 NIC
+作为候补，由硬件来完成这轮数据包分包</p>
+<p><strong>这意味着</strong>：在发送路径上的 CPU 开销被极大地减少。一批
+TCP 流量的单个 <code>sendfile()</code> 或 <code>write()</code>
+可能会产生成百上千个网络上传输的数据包，与此同时内核的操作并不多，NIC
+的分包引擎和 CPU 是同时运行的</p>
+<p><strong>前提条件</strong>：NIC 必须支持 TSO。大部分现代 NIC（Intel
+i40e，Mellanox mlx5，Broadcom bnxt）都是，可以通过：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -k eth0 | grep -i segmentation</span><br></pre></td></tr></table></figure>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">tcp-segmentation-offload: on</span><br><span class="line">generic-segmentation-offload: on     ← GSO fallback (see below)</span><br></pre></td></tr></table></figure>
+<p><strong>TSO 和
+XDP</strong>：这里两个机制有一些大部分人都会忽略的交互细节。XDP 操作原始
+DMA 帧 —— NIC 直接将一个 1500 字节（或更小）的帧转发给 XDP。TSO
+发生在发送路径而不是接收路径，所以 TSO 不会影响 XDP 在 ingress
+接收到的帧。但如果你使用 <code>XDP_TX</code> 或者
+<code>XDP_REDIRECT</code> 来发送数据包，你仍然构造着一个单独的数据包 ——
+TSO
+管理不到这个地方，也就是说你是去了免费的数据包拆包功能。如果你在一个大规模环境下用
+XDP 去做包转发的技术，你要意识到这一点</p>
+<h1 id="gso-generic-segmentation-offload">GSO —— Generic Segmentation
+Offload</h1>
+<p>GSO 是 TSO 软件层面的替换方案。不是所有 NIC 都支持 TSO，并且对于 TCP
+以外的协议，TSO 也起不到作用。因此 GSO
+的出现可以解决这两种场景的问题</p>
+<p>还是同样的 64KB <code>write()</code>，使用 GSO
+的情况下，内核仍然在内部将数据保存为一个非常大的超级帧，也是推迟到后面进行拆包
+—— 但这次不是把工作交给 NIC
+硬件，而是内核自己来做。在发送路径尽可能最后面的地方进行拆包，但比驱动调用
+<code>ndo_start_xmit()</code> 要早</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*SvtZ4teLjOFjAH2Vbj0wXA.png" /></p>
+<p><strong>关键的视角</strong>：TC、Netfilter
+和其他协议栈组件看到的都是同一个 SKB，而不是 43
+个。数据面路径分布着不同的层次，单向走完一次数据面路径，构造 SKB
+的开销仅产生一次。而数据包拆包发生在后面，大概是数据面路径的最后</p>
+<p>GSO 对协议栈剩余部分是完全透明的。一个 <code>nftables</code>
+规则在处理一个批次的流量时，计算数据包个数时看见的只是一个 "数据包"
+而不是 43 个。所以当你在编写防火墙规则时你要意识到这件事，你看到的计数是
+GSO 拆包之前的，而不是实际在网线上传输的数据包计数</p>
+<p><strong>GSO 能够比 TSO 覆盖更多协议</strong>：GSO 可以支持
+UDP（UFO，但现在已弃用）、隧道协议（GRE、VXLAN、GUE），甚至通过
+<code>sbk_gso_segment()</code> 实现自定义协议的 offload，而 TSO 仅支持
+TCP</p>
+<h1 id="gro-generic-receive-offload">GRO —— Generic Receive Offload</h1>
+<p>GRO 是 GSO 的对应机制，工作在接收端。它在 NAPI
+轮询循环中运行，在将入站流量转发给协议栈之前，将其中属于同一个 TCP
+session 的所有数据包合并为一个单个的大 SKB</p>
+<p>没有 GRO 的时候，来自同一个 TCP session 的 43 个 TCP 帧直接构造了 43
+个 SKB 而进入协议栈 —— 对应着 43 次 conntrack 查找、43 次 socket
+对象的构造、43 次中断唤醒。有 GRO 的时候，这些 43 个数据包会在 NAPI
+轮询循环中合并为一个 SKB，最终协议栈看到的是一个大的 SKB</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*9KWiIGpaEY_lQsSZRF7-ag.png" /></p>
+<p>合并发生在 IP/TCP 层 —— GRO 检查这些 IP 地址、端口、TCP 序列号 以及
+TCP 标识是否保持一致，它不会合并那些顺序不对的或者来自其他 session
+的数据包</p>
+<p><strong>GRO 在哪里运行</strong>：在 NAPI 里面，在
+<code>build_skb()</code>
+将数据包转发给协议栈之前。实际上这种描述稍微有点不准确 —— GRO 内部使用
+SKB，但重点是它运行在 NAPI 的轮询循环中，即在 TC 和 Netfilter
+看到数据包之前</p>
+<p><strong>GRO 和 XDP</strong>：对于任何开发 XDP
+程序的人来说都是十分重要的问题</p>
+<p>数据面路径上，XDP 在 GRO 之前。XDP
+程序可以看到一个单独的原始数据包，而不是经 GRO
+合并后的超大数据包。还是前面那个 10 Gbps 网络的例子，对于每个 1500
+字节的数据包来说，43 个独立的数据包每次进入系统都会触发 XDP
+程序，之后才是 GRO 将它们合并为一个 SKB</p>
+<p>这是有意这样设计的，XDP 的价值在于在接收入 ingress
+的最前面运行，比任何合并要早。你不能两者兼得 —— 早运行是可以让 XDP
+足够快，但同时也意味着你会看到原始的数据包（可能需要自己手动解包）</p>
+<p>实际意义在于：如果你正在 XDP 上面解析 TCP
+数据包，那么你实际上是在解析每个 1500 字节的数据包，而不是合并后的一个
+TCP 流。对于基于首部的过滤（IP
+拦截、端口匹配等），这无关紧要。但对于更深层次的数据包 payload
+检索，意味着需要完全看见应用层的消息，此时 XDP
+就不是一个正确的绑定点</p>
+<p><strong>GRO 和 conntrack</strong>：conntrack 发生在 GRO
+之后，它看见的是合并后的超大 SKB，而不是单独的一个数据包。在 10 Gbps
+网络环境中，connntrack 相比不带 GRO 时，仅仅做了 1/43 的工作。这是 GRO
+对于防火墙性能的最大的意义 —— 没有它，按网线一样的速率接收数据包时
+conntrack 将极大地占用着 CPU 资源</p>
+<h1 id="lro-large-receive-offload">LRO —— Large Receive Offload</h1>
+<p>LRO 是 GRO 的硬件版本。不同于在 NAPI
+轮询循环（软件）中合并数据包，NIC 硬件会将入站的 TCP
+数据包提交到驱动之前，将其合并起来</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*C0G97UXyOMeRxvUle-MbJA.png" /></p>
+<p>LRO 听起来比 GRO
+好得多，并且对于一个来自纯粹的客户端环境（而不是路由器之类）的单独 TCP
+session 来说，吞吐量还可以稍微提高一些 —— 因为 NIC 只进行一次 DNA
+写而不是 43 次，但也只有这种单个 session 才是 LRO
+不出问题的唯一场景。当存在多个 TCP session 时，LRO
+必须从不同连接中合并数据包，这会使用硬件固化的电路逻辑，这个逻辑不理解路由表、TTL
+或者内核状态。它通常得到一个错误的结果以至于内核根本不信任它，问题就出在正确性上面</p>
+<p>LRO 在 NIC 层面合并 TCP 数据包，这发生在内核看见数据包之前，意味着：
+-
+路由决策的目标对象是合并之后的大数据包，而不是单独每个数据包。如果你正在做
+IP 转发，LRO 会违背这个规则 ——
+你需要在携带完整初始首部的每个数据包上面做转发 - 一些匹配 IP
+ID、TTL、或者 TCP 标识的包过滤规则可能会产生错误的结果，因为 LRO
+已经合并了数据包，并且会丢失原来每个数据包携带的信息 - 如果 LRO
+已经压缩了数据包的序列号等信息，则 TSO
+在重传时，可能会产生错误的行为</p>
+<p>基于以上原因，<strong>LRO 在大多 Linux
+发行版上默认是关闭的</strong>，而 GRO 才是开启的。GRO 更保守一点 ——
+它在合并数据包之前会验证更多的不变量，它在软件层面去合并，这都在内核的限制之下</p>
+<p>以下命令用于检查和配置： <figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -k eth0 | grep -i large-receive</span><br></pre></td></tr></table></figure></p>
+<figure class="highlight txt"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">large-receive-offload: off ← usually off, correctly</span><br></pre></td></tr></table></figure>
+<p>如果你正在运行一个纯粹的客户端（而不是路由器），LRO 可以在面对大批量
+TCP 流量时重新开启，以获得最大的吞吐量 ——
+但你首先要进行评审，并且在你自己特定的工作负载中测试。而对于任何做 XDP
+转发的工作来说，LRO 都应该保持关闭</p>
+<h1 id="ufo-udp-fragmentation-offload">UFO —— UDP Fragmentation
+Offload</h1>
+<p>这里简短提及是因为历史上它曾出现过：UFO 是和 TSO 等价的 UDP 版本 ——
+NIC 也会对一个巨大的 UDP 数据包进行 IP 分段。它从 Linux 4.14
+内核之后被移除，因为它会导致非常多正确性问题，涉及路由和 IP ID tracking
+等。如果你在就文档看到了这个概念，可以忽略了。GSO 也可以在软件层面处理
+UDP 协议，还更安全</p>
+<h1 id="这些机制怎么协同工作">这些机制怎么协同工作</h1>
+<p>这里是一幅全景图，包括发送和接收两个数据面路径：</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*W8PpWQfE52QcBf8npZe9Ig.png" /></p>
+<p>这个图是故意画得对称的。GSO/TSO 拆分发生在发送端以减少内核的
+per-packet 开销，GRO/LRO 合并发生在接收端也是同理。对于大批量的 TCP
+流量，结果就是，内核操作了一个 64 KB 的内存大块，而不是 1500
+字节的每个数据包 —— 即使从网线上发送/接收的就是 43 个 1500
+字节的数据包</p>
+<h1 id="校验和">校验和</h1>
+<p>Offload 和校验和是紧密联系的，但值得分开来理解</p>
+<p>TCP 和 UDP 携带了首部和 payload 的校验和，为每个数据包（特别是在 10
+Gbps 网络环境中）做校验和计算会带来非常大的开销。NIC
+硬件可以用硬件芯片（TX 校验和
+offload）来计算，或者验证它们之前分发给驱动（RX 校验和 offload）</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -k eth0 | grep checksum</span><br></pre></td></tr></table></figure>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">tx-checksumming: on  </span><br><span class="line">tx-checksum-ipv4: off [fixed]  </span><br><span class="line">tx-checksum-ip-generic: on  </span><br><span class="line">rx-checksumming: on</span><br></pre></td></tr></table></figure>
+<p>当启用 TSO 时，NIC 单独为每个它生成的已经拆分好的数据包计算校验和 ——
+内核会为它分配一个庞大的缓冲区，然后 NIC 会给每个 1500
+字节的数据包加上正确的校验和。当 GSO
+做软件数据包拆包的时候，内核必须自己计算校验和（或者通过
+<code>skb-&gt;ip_summed</code> 将这项工作委托给 NIC）</p>
+<p>在 XDP 场景下，这种相互影响不容忽视：如果你在 XDP
+程序中修改了数据包的数据，并且返回 <code>XDP_TX</code> 或者
+<code>XDP_REDIRECT</code>，那么你就需要自己重新计算校验和。因为 NIC 的
+RX 校验和 offload 已经运行了一次 ——
+它仅针对最原始的数据包。你的修改让校验和失效了，然后 NIC
+也不会重新计算它。因此用 XDP
+重写了数据包而不更新校验和会导致流量损坏</p>
+<p>这就是引入 XDP 的帮助函数 <code>bpf_csum_diff()</code> 的意义</p>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*UQhA6ccPLDCg59k_sKbUpQ.png" /></p>
+<h1 id="实用命令">实用命令</h1>
+<p><strong>查看所有 offload 配置</strong>： <figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -k eth0</span><br></pre></td></tr></table></figure></p>
+<p><strong>查询命令主要关注以下属性</strong>： <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">tcp-segmentation-offload: on ← TSO  </span><br><span class="line">generic-segmentation-offload: on ← GSO (software fallback)  </span><br><span class="line">generic-receive-offload: on ← GRO (almost always want this on)  </span><br><span class="line">large-receive-offload: off ← LRO (usually want off)  </span><br><span class="line">rx-checksumming: on  </span><br><span class="line">tx-checksumming: on</span><br></pre></td></tr></table></figure></p>
+<p><strong>禁用
+GRO（虽然没什么理由要这么做，但调试可能用得上）</strong>：
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -K eth0 gro off</span><br></pre></td></tr></table></figure></p>
+<p>GRO 禁用时，你将会看到你的协议栈真实的 per-frame 速率。这个数值比
+per-package 会更高 —— 如果禁用后 CPU 变得满载，这就说明 GRO
+确实非常有用</p>
+<p><strong>验证 GRO 真的在合并数据包</strong>： <figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">ethtool -S eth0 | grep -i gro</span><br></pre></td></tr></table></figure></p>
+<p>在一个支持 GRO 的驱动（e40e，mlx5）上，你将会看到
+<code>rx_gro_packets</code> 和 <code>rx_gro_merged</code>
+两个计数器。如果 <code>merged</code> 接近 0，说明 GRO
+没有找到可以合并的流量 —— 这在流量分布频繁切换时很常见</p>
+<h1 id="为什么-xdp-程序需要知道这些">为什么 XDP 程序需要知道这些</h1>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*LZeOtcsBKHVc_nAbsTi7dA.png" /></p>
+<p>XDP 开发者走出入门示例后最容易踩坑的两件事包括：</p>
+<h2 id="你看见的是网线上的数据包而不是合并后的数据包">1.
+你看见的是网线上的数据包，而不是合并后的数据包</h2>
+<p>一个 10 Gbps 环境中的 TCP session
+中，相比于你期待应用层的接收速率，调用你的 XDP 程序的次数可能会多 43
+倍，把这个成本算进你的设计里。如果你的 XDP
+程序在每次调用的时候都要做一次 eBPF map 查找，那么就是 43 次查找</p>
+<p>一个 10 Gbps 环境中的 TCP session
+中，相比于你期待应用层的接收速率，调用你的 XDP 程序的次数可能会多 43
+倍，把这个成本算进你的设计里。 如果你的 XDP
+程序在每次调用的时候都要做一次 eBPF map 查找，那么每形成一个 GRO
+对应的内存块，就是 43 次查找。在 10 Gbps、1500 字节 MTU
+的条件下，这大约是每秒 80 万次 eBPF map 查找 —— 而且是一条 TCP session
+中所有流量。请据此进行设计</p>
+<h2 id="xdp_tx-和-xdp_redirect-不经过-tso">2. XDP_TX 和 XDP_REDIRECT
+不经过 TSO</h2>
+<p>当你在 XDP
+上重定向或者发送数据包，你看到的是一个独立的原始数据包。NIC 的 TSO
+引擎运行在正常的 TX 路径上 —— 当 XDP
+直接发送数据包时不会触发。如果你正在用 XDP
+实现一个转发器或者代理，并且你想要一个与 TSO
+一样的行为（大量的写可以让硬件进行数据包拆包），那么你必须通过
+<code>AF_XDP</code> 或者在用户态去做，否则在发送端就会为每个数据包引入
+CPU 开销</p>
+<h1 id="总结">总结</h1>
+<p><img
+src="https://miro.medium.com/v2/resize:fit:1100/format:webp/1*Jz8-107fl9hzR90V6X4icg.png" /></p>
+<p>模式：每个 offload 都用来减少 per-packet 带来开销的次数。TX
+方向上的数据包拆包，RX 方向上的数据包合并，硬件层面的芯片 ——
+引入所有这些 offload 都是因为软件协议栈层面在大规模网络环境中 per-packet
+会产生一次实打实的吞吐量限制，这个问题不是网络带宽能解决的</p>
+<p>XDP 必须在 GRO 前面。XDP 是接收流量最早的绑定点，但这意味着 XDP
+开发者需要处理网线上原始的数据包，而协议栈剩余部分（TC、Netfilter、socket）处理
+GRO 合并后的数据包。不同的绑定点对应不同的开销与权衡</p>
+<p>知道你正位于哪个维度可以帮你决策与设计方案</p>
+<h1 id="参考资料">参考资料</h1>
+<ul>
+<li><a
+target="_blank" rel="noopener" href="https://www.kernel.org/doc/html/latest/networking/segmentation-offloads.html">https://www.kernel.org/doc/html/latest/networking/segmentation-offloads.html</a></li>
+<li><a
+target="_blank" rel="noopener" href="https://www.intel.com/content/www/us/en/developer/articles/technical/i40e-large-receive-offload-lro-support-in-linux.html">https://www.intel.com/content/www/us/en/developer/articles/technical/i40e-large-receive-offload-lro-support-in-linux.html</a></li>
+<li><a
+target="_blank" rel="noopener" href="https://lwn.net/Articles/358910/">https://lwn.net/Articles/358910/</a>
+—— GRO 介绍</li>
+</ul>
+<h1 id="喜欢这篇文章吗">喜欢这篇文章吗？</h1>
+<p>如果你发现对你有帮助，可以考虑 <a
+target="_blank" rel="noopener" href="https://buymeacoffee.com/nishujangra27">请我喝咖啡</a>（<em>译者注：这是作者的链接</em>），这是我更新
+Linux、eBPF、安全以系统编程的动力</p>
+
+    </article>
+    <!-- license -->
+        <div class="license-wrapper">
+            <p>Author：<a href="https://horbyn.github.io">Horbyn</a>
+            <p>Link：<a href="https://horbyn.github.io/2026/12/02/trans-3/">https://horbyn.github.io/2026/12/02/trans-3/</a>
+            <p>Publish date：<a href="https://horbyn.github.io/2026/12/02/trans-3/">December 2nd 2026, 8:08:14 pm</a>
+            <p>Update date：<a href="https://horbyn.github.io/2026/12/02/trans-3/">December 20th 2026, 12:03:28 am</a>
+            <p>License：本文采用<a rel="license noopener" target="_blank" href="http://creativecommons.org/licenses/by-nc/4.0/">知识共享署名-非商业性使用 4.0 国际许可协议</a>进行许可</p>
+        </div>
+    <!-- paginator -->
+    <ul class="post-paginator">
+        <li class="next">
+                <div class="nextSlogan">Next Post</div>
+                <a href="/2026/12/03/trans-4/" title="eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）">
+                    <div class="nextTitle">eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）</div>
+                </a>
+        </li>
+        <li class="previous">
+                <div class="prevSlogan">Previous Post</div>
+                <a href="/2025/07/27/virt-4/" title="部署 HAProxy + Keepalived">
+                    <div class="prevTitle">部署 HAProxy + Keepalived</div>
+                </a>
+        </li>
+    </ul>
+    <!-- comment -->
+        <div class="post-comment">
+            <!-- 来必力 City 版安装代码 -->
+
+            
+            
+            
+            <!-- utteranc评论 -->
+
+            <!-- partial('_partial/comment/changyan') -->
+            <!--PC版-->
+
+            
+            
+            
+        </div>
+    <!-- timeliness note -->
+    <!-- idea from: https://hexo.fluid-dev.com/posts/hexo-injector/#%E6%96%87%E7%AB%A0%E6%97%B6%E6%95%88%E6%80%A7%E6%8F%90%E7%A4%BA -->
+    <!-- Mathjax -->
+</main>
+
+                <!-- profile -->
+            </div>
+            <footer class="footer footer-unloaded">
+    <!-- social  -->
+        <div class="social">
+                            <a href="mailto:horbyn@outlook.com" class="iconfont-archer email" title="email" ></a>
+                <a href="https://github.com/horbyn" class="iconfont-archer github" target="_blank" title="github"></a>
+                <span class="iconfont-archer wechat" title="wechat">
+                    <img class="profile-qr" src="/assets/example_qr.jpg" />
+                </span>
+
+        </div>
+    <!-- powered by Hexo  -->
+    <div class="copyright">
+        <span id="hexo-power">Powered by <a href="https://hexo.io/" target="_blank">Hexo</a></span><span class="iconfont-archer power">&#xe635;</span><span id="theme-info">theme <a href="https://github.com/fi3ework/hexo-theme-archer" target="_blank">Archer</a></span>
+    </div>
+    <!-- website approve for Chinese user -->
+    <!-- 不蒜子  -->
+        <div class="busuanzi-container">
+                <span id="busuanzi_container_site_pv">PV: <span id="busuanzi_value_site_pv"></span> :)</span>
+        </div>
+</footer>
+
+        </div>
+        <!-- toc -->
+            <div class="toc-wrapper toc-wrapper-loding" style=    top:50vh;
+>
+                <div class="toc-catalog">
+                    <span class="iconfont-archer catalog-icon">&#xe613;</span><span>CATALOG</span>
+                </div>
+                <ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="toc-number">1.</span> <span class="toc-text">核心思想</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#tsotcp-segmentation-offload"><span class="toc-number">2.</span> <span class="toc-text">TSO——TCP Segmentation Offload</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#gso-generic-segmentation-offload"><span class="toc-number">3.</span> <span class="toc-text">GSO —— Generic Segmentation
+Offload</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#gro-generic-receive-offload"><span class="toc-number">4.</span> <span class="toc-text">GRO —— Generic Receive Offload</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#lro-large-receive-offload"><span class="toc-number">5.</span> <span class="toc-text">LRO —— Large Receive Offload</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#ufo-udp-fragmentation-offload"><span class="toc-number">6.</span> <span class="toc-text">UFO —— UDP Fragmentation
+Offload</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%BF%99%E4%BA%9B%E6%9C%BA%E5%88%B6%E6%80%8E%E4%B9%88%E5%8D%8F%E5%90%8C%E5%B7%A5%E4%BD%9C"><span class="toc-number">7.</span> <span class="toc-text">这些机制怎么协同工作</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%A0%A1%E9%AA%8C%E5%92%8C"><span class="toc-number">8.</span> <span class="toc-text">校验和</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%AE%9E%E7%94%A8%E5%91%BD%E4%BB%A4"><span class="toc-number">9.</span> <span class="toc-text">实用命令</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E4%B8%BA%E4%BB%80%E4%B9%88-xdp-%E7%A8%8B%E5%BA%8F%E9%9C%80%E8%A6%81%E7%9F%A5%E9%81%93%E8%BF%99%E4%BA%9B"><span class="toc-number">10.</span> <span class="toc-text">为什么 XDP 程序需要知道这些</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E4%BD%A0%E7%9C%8B%E8%A7%81%E7%9A%84%E6%98%AF%E7%BD%91%E7%BA%BF%E4%B8%8A%E7%9A%84%E6%95%B0%E6%8D%AE%E5%8C%85%E8%80%8C%E4%B8%8D%E6%98%AF%E5%90%88%E5%B9%B6%E5%90%8E%E7%9A%84%E6%95%B0%E6%8D%AE%E5%8C%85"><span class="toc-number">10.1.</span> <span class="toc-text">1.
+你看见的是网线上的数据包，而不是合并后的数据包</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#xdp_tx-%E5%92%8C-xdp_redirect-%E4%B8%8D%E7%BB%8F%E8%BF%87-tso"><span class="toc-number">10.2.</span> <span class="toc-text">2. XDP_TX 和 XDP_REDIRECT
+不经过 TSO</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%80%BB%E7%BB%93"><span class="toc-number">11.</span> <span class="toc-text">总结</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%8F%82%E8%80%83%E8%B5%84%E6%96%99"><span class="toc-number">12.</span> <span class="toc-text">参考资料</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%96%9C%E6%AC%A2%E8%BF%99%E7%AF%87%E6%96%87%E7%AB%A0%E5%90%97"><span class="toc-number">13.</span> <span class="toc-text">喜欢这篇文章吗？</span></a></li></ol>
+            </div>
+        <!-- sidebar -->
+        <div class="sidebar sidebar-hide">
+    <ul class="sidebar-tabs sidebar-tabs-active-0">
+        <li class="sidebar-tab-archives"><span class="iconfont-archer">&#xe67d;</span><span class="tab-name">Archive</span></li>
+        <li class="sidebar-tab-tags"><span class="iconfont-archer">&#xe61b;</span><span class="tab-name">Tag</span></li>
+        <li class="sidebar-tab-categories"><span class="iconfont-archer">&#xe666;</span><span class="tab-name">Cate</span></li>
+    </ul>
+    <div class="sidebar-content sidebar-content-show-archive">
+        <div class="sidebar-panel-archives">
+    <!-- 在 ejs 中将 archive 按照时间排序 -->
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+    <div class="total-and-search">
+        <div class="total-archive">
+        Total : 35
+        </div>
+        <!-- search  -->
+    </div>
+    <div class="post-archive">
+            <div class="archive-year"> 2026 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/10</span>
+            <a class="archive-post-title" href="/2026/12/10/trans-5/">C++ 中惯用的事件循环（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/03</span>
+            <a class="archive-post-title" href="/2026/12/03/trans-4/">eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/02</span>
+            <a class="archive-post-title" href="/2026/12/02/trans-3/">GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2025 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/27</span>
+            <a class="archive-post-title" href="/2025/07/27/virt-4/">部署 HAProxy + Keepalived</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/24</span>
+            <a class="archive-post-title" href="/2025/07/24/virt-3/">KVM 集群部署</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/17</span>
+            <a class="archive-post-title" href="/2025/07/17/virt-1/">Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/15</span>
+            <a class="archive-post-title" href="/2025/07/15/virt-2/">安装 Ubuntu</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">06/14</span>
+            <a class="archive-post-title" href="/2025/06/14/ebpf-1/">通过 libbpf-bootstrap 创建 CO-RE eBPF 项目</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/02</span>
+            <a class="archive-post-title" href="/2025/03/02/github-index/">美化 Github 主页</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/10</span>
+            <a class="archive-post-title" href="/2025/02/10/hoo-8/">「从零到一」内置命令</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/07</span>
+            <a class="archive-post-title" href="/2025/02/07/hoo-7/">「从零到一」文件系统</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/05</span>
+            <a class="archive-post-title" href="/2025/02/05/hoo-6/">「从零到一」设备驱动</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/04</span>
+            <a class="archive-post-title" href="/2025/02/04/hoo-5/">「从零到一」调度机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/01</span>
+            <a class="archive-post-title" href="/2025/02/01/hoo-4/">「从零到一」中断机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/30</span>
+            <a class="archive-post-title" href="/2025/01/30/hoo-3/">「从零到一」内存管理</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/07</span>
+            <a class="archive-post-title" href="/2025/01/07/hoo-2/">「从零到一」内核引导与加载</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/02</span>
+            <a class="archive-post-title" href="/2025/01/02/hoo-1/">「从零到一」实现一个 x86 的内核</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2024 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">10/23</span>
+            <a class="archive-post-title" href="/2024/10/23/privilege/">关于 x86 特权级这种保护机制</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2023 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">11/01</span>
+            <a class="archive-post-title" href="/2023/11/01/live-1/">ARM 模拟 x86 环境不能直接使用 gdb 调试的解决方案</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2022 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">05/28</span>
+            <a class="archive-post-title" href="/2022/05/28/trans-2/">x86 AT&T 汇编快速入门（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-11/">⌈xv6-fall2021⌋ MIT 6.828 巡礼</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-10/">⌈xv6-fall2021⌋ lab 10：mmap</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/17</span>
+            <a class="archive-post-title" href="/2022/04/17/xv6-9/">⌈xv6-fall2021⌋ lab 9：file system</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/15</span>
+            <a class="archive-post-title" href="/2022/04/15/xv6-8/">⌈xv6-fall2021⌋ lab 8：locks</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/11</span>
+            <a class="archive-post-title" href="/2022/04/11/xv6-7/">⌈xv6-fall2021⌋ lab 7：networking</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/05</span>
+            <a class="archive-post-title" href="/2022/04/05/xv6-6/">⌈xv6-fall2021⌋ lab 6：Multithreading</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/04</span>
+            <a class="archive-post-title" href="/2022/04/04/xv6-5/">⌈xv6-fall2021⌋ lab 5：COW</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/trans-1/">RISC-V 调用约定（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/xv6-4/">⌈xv6-fall2021⌋ lab 4：Traps</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/25</span>
+            <a class="archive-post-title" href="/2022/03/25/xv6-3/">⌈xv6-fall2021⌋ lab 3：Page tables</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/16</span>
+            <a class="archive-post-title" href="/2022/03/16/xv6-2/">⌈xv6-fall2021⌋ lab 2：System calls</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/14</span>
+            <a class="archive-post-title" href="/2022/03/14/winsock/">Winsock 实现一个端到端通信软件</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/28</span>
+            <a class="archive-post-title" href="/2022/02/28/xv6-1/">⌈xv6-fall2021⌋ lab 1：Xv6 and Unix utilities</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/25</span>
+            <a class="archive-post-title" href="/2022/02/25/xv6-0/">⌈xv6-fall2021⌋ MIT 6.828 环境配置</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/22</span>
+            <a class="archive-post-title" href="/2022/02/22/hello-world/">Hello world</a>
+        </li>
+            </ul>
+    </div>
+</div>
+
+        <div class="sidebar-panel-tags">
+    <div class="sidebar-tags-name">
+            <span class="sidebar-tag-name" data-tags="Blogs">
+                <span class="iconfont-archer">&#xe606;</span>
+                Blogs
+            </span>
+            <span class="sidebar-tag-name" data-tags="eBPF">
+                <span class="iconfont-archer">&#xe606;</span>
+                eBPF
+            </span>
+            <span class="sidebar-tag-name" data-tags="hoo">
+                <span class="iconfont-archer">&#xe606;</span>
+                hoo
+            </span>
+            <span class="sidebar-tag-name" data-tags="translation">
+                <span class="iconfont-archer">&#xe606;</span>
+                translation
+            </span>
+            <span class="sidebar-tag-name" data-tags="env">
+                <span class="iconfont-archer">&#xe606;</span>
+                env
+            </span>
+            <span class="sidebar-tag-name" data-tags="虚拟化">
+                <span class="iconfont-archer">&#xe606;</span>
+                虚拟化
+            </span>
+            <span class="sidebar-tag-name" data-tags="mit6.828">
+                <span class="iconfont-archer">&#xe606;</span>
+                mit6.828
+            </span>
+            <span class="sidebar-tag-name" data-tags="winsock">
+                <span class="iconfont-archer">&#xe606;</span>
+                winsock
+            </span>
+    </div>
+    <div class="iconfont-archer sidebar-tags-empty">&#xe678;</div>
+    <div class="tag-load-fail" style="display: none; color: #ccc; font-size: 0.6rem;">
+        缺失模块，请参考主题文档进行安装配置：https://github.com/fi3ework/hexo-theme-archer#%E5%AE%89%E8%A3%85%E4%B8%BB%E9%A2%98
+    </div> 
+    <div class="sidebar-tags-list"></div>
+</div>
+
+        <div class="sidebar-panel-categories">
+    <div class="sidebar-categories-name">
+        <span class="sidebar-category-name" data-categories="KERNEL">
+            <span class="iconfont-archer">&#xe60a;</span>
+            KERNEL
+        </span>
+        <span class="sidebar-category-name" data-categories="LIVEHOOD">
+            <span class="iconfont-archer">&#xe60a;</span>
+            LIVEHOOD
+        </span>
+    </div>
+    <div class="iconfont-archer sidebar-categories-empty">&#xe678;</div>
+    <div class="sidebar-categories-list"></div>
+</div>
+
+    </div>
+</div>
+
+        <!-- site-meta -->
+        <script>
+    var siteMetaRoot = "/"
+    if (siteMetaRoot === "undefined") {
+        siteMetaRoot = '/'
+    }
+    var siteMeta = {
+        url: "https://horbyn.github.io",
+        root: siteMetaRoot,
+        author: "Horbyn"
+    }
+</script>
+
+        <!-- import experimental options here -->
+        <!-- Custom Font -->
+
+        <!-- main func -->
+        <script src="/scripts/main.js"></script>
+        <!-- fancybox -->
+        <script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.umd.js" onload="window.Fancybox.bind('[data-fancybox]')" defer></script>
+        <!-- algolia -->
+        <!-- busuanzi -->
+            <script src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js" async></script>
+        <!-- async load share.js -->
+            <script src="/scripts/share.js" async></script>
+        <!-- mermaid -->
+    </body>
+</html>

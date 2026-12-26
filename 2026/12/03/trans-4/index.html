@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="en">
+    <!-- title -->
+<!-- keywords -->
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <meta name="author" content="Horbyn">
+    <meta name="renderer" content="webkit">
+    <meta name="copyright" content="Horbyn">
+        <meta name="keywords" content="hexo,hexo-theme,hexo-blog">
+    <meta name="description" content="">
+    <meta name="description" content="用 eBPF 迭代器与 kfunc 精确隔离已建立的 TCP 连接，无需杀进程或影响其他流量">
+<meta property="og:type" content="article">
+<meta property="og:title" content="eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）">
+<meta property="og:url" content="https://horbyn.github.io/2026/12/03/trans-4/">
+<meta property="og:site_name">
+<meta property="og:description" content="用 eBPF 迭代器与 kfunc 精确隔离已建立的 TCP 连接，无需杀进程或影响其他流量">
+<meta property="og:locale" content="en_US">
+<meta property="article:published_time" content="2026-12-03T13:14:15.000Z">
+<meta property="article:modified_time" content="2026-12-19T16:02:07.337Z">
+<meta property="article:author" content="Horbyn">
+<meta property="article:tag" content="translation">
+<meta name="twitter:card" content="summary">
+    <meta http-equiv="Cache-control" content="no-cache">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <link rel="icon" href="/avatar/link.PNG">
+    <title>eBPF 教程：精确地隔离已经建立的 TCP 连接（译文） · HorbynzZ</title>
+    <!-- /*! loadCSS. [c]2017 Filament Group, Inc. MIT License */
+/* This file is meant as a standalone workflow for
+- testing support for link[rel=preload]
+- enabling async CSS loading in browsers that do not support rel=preload
+- applying rel preload css once loaded, whether supported or not.
+*/ -->
+<script>
+    (function (w) {
+        'use strict'
+        // rel=preload support test
+        if (!w.loadCSS) {
+            w.loadCSS = function () {}
+        }
+        // define on the loadCSS obj
+        var rp = (loadCSS.relpreload = {})
+        // rel=preload feature support test
+        // runs once and returns a function for compat purposes
+        rp.support = (function () {
+            var ret
+            try {
+                ret = w.document.createElement('link').relList.supports('preload')
+            } catch (e) {
+                ret = false
+            }
+            return function () {
+                return ret
+            }
+        })()
+
+        // if preload isn't supported, get an asynchronous load by using a non-matching media attribute
+        // then change that media back to its intended value on load
+        rp.bindMediaToggle = function (link) {
+            // remember existing media attr for ultimate state, or default to 'all'
+            var finalMedia = link.media || 'all'
+
+            function enableStylesheet() {
+                link.media = finalMedia
+            }
+
+            // bind load handlers to enable media
+            if (link.addEventListener) {
+                link.addEventListener('load', enableStylesheet)
+            } else if (link.attachEvent) {
+                link.attachEvent('onload', enableStylesheet)
+            }
+
+            // Set rel and non-applicable media type to start an async request
+            // note: timeout allows this to happen async to let rendering continue in IE
+            setTimeout(function () {
+                link.rel = 'stylesheet'
+                link.media = 'only x'
+            })
+            // also enable media after 3 seconds,
+            // which will catch very old browsers (android 2.x, old firefox) that don't support onload on link
+            setTimeout(enableStylesheet, 3000)
+        }
+
+        // loop through link elements in DOM
+        rp.poly = function () {
+            // double check this to prevent external calls from running
+            if (rp.support()) {
+                return
+            }
+            var links = w.document.getElementsByTagName('link')
+            for (var i = 0; i < links.length; i++) {
+                var link = links[i]
+                // qualify links to those with rel=preload and as=style attrs
+                if (
+                    link.rel === 'preload' &&
+                    link.getAttribute('as') === 'style' &&
+                    !link.getAttribute('data-loadcss')
+                ) {
+                    // prevent rerunning on link
+                    link.setAttribute('data-loadcss', true)
+                    // bind listeners to toggle media back
+                    rp.bindMediaToggle(link)
+                }
+            }
+        }
+
+        // if unsupported, run the polyfill
+        if (!rp.support()) {
+            // run once at least
+            rp.poly()
+
+            // rerun poly on an interval until onload
+            var run = w.setInterval(rp.poly, 500)
+            if (w.addEventListener) {
+                w.addEventListener('load', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            } else if (w.attachEvent) {
+                w.attachEvent('onload', function () {
+                    rp.poly()
+                    w.clearInterval(run)
+                })
+            }
+        }
+
+        // commonjs
+        if (typeof exports !== 'undefined') {
+            exports.loadCSS = loadCSS
+        } else {
+            w.loadCSS = loadCSS
+        }
+    })(typeof global !== 'undefined' ? global : this)
+</script>
+
+    <style type="text/css">
+    @font-face {
+        font-family: 'Oswald-Regular';
+        src: url("/font/Oswald-Regular.ttf");
+    }
+
+    body {
+        margin: 0;
+    }
+
+    header,
+    footer,
+    .footer-fixed-btn,
+    .sidebar,
+    .container,
+    .site-intro-meta,
+    .toc-wrapper {
+        display: none;
+    }
+
+    .site-intro {
+        position: relative;
+        z-index: 3;
+        width: 100%;
+        /* height: 50vh; */
+        overflow: hidden;
+    }
+
+    .site-intro-placeholder {
+        position: absolute;
+        z-index: -2;
+        top: 0;
+        left: 0;
+        width: calc(100% + 300px);
+        height: 100%;
+        background: repeating-linear-gradient(
+            -45deg,
+            #444 0,
+            #444 80px,
+            #333 80px,
+            #333 160px
+        );
+        background-position: center center;
+        transform: translate3d(-226px, 0, 0);
+        animation: gradient-move 2.5s ease-out 0s infinite;
+    }
+
+    @keyframes gradient-move {
+        0% {
+            transform: translate3d(-226px, 0, 0);
+        }
+        100% {
+            transform: translate3d(0, 0, 0);
+        }
+    }
+</style>
+
+    <link id="stylesheet-fancybox" rel="preload" href="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-base" rel="preload" href="/css/style.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link id="stylesheet-mobile" rel="preload" href="/css/mobile.css" as="style" onload="this.onload=null;this.rel='stylesheet';this.media='screen and (max-width: 960px)'">
+    <link id="stylesheet-theme-dark" rel="preload" href="/css/dark.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+    <link rel="preload" href="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js" as="script">
+    <link rel="preload" href="/scripts/main.js" as="script">
+    <link rel="preload" href="/font/Oswald-Regular.ttf" as="font" crossorigin>
+    <link rel="preload" href="https://at.alicdn.com/t/font_327081_1dta1rlogw17zaor.woff" as="font" crossorigin>
+    <!-- algolia -->
+    <!-- 百度统计  -->
+    <!-- 谷歌统计  -->
+    <!-- Google tag (gtag.js) -->
+<meta name="generator" content="Hexo 6.0.0"></head>
+
+    <script src="https://cdn.jsdelivr.net/npm/jquery@3.6.0/dist/jquery.min.js"></script>
+    <script type="text/javascript">
+        if (typeof window.$ == undefined) {
+            console.warn('jquery load from jsdelivr failed, will load local script')
+            document.write('<script src="/lib/jquery.min.js" />')
+        }
+    </script>
+        <body class="post-body">
+        <!-- header -->
+        <header class="header header-mobile">
+    <!-- top read progress line -->
+    <div class="header-element">
+        <div class="read-progress"></div>
+    </div>
+    <!-- sidebar menu button -->
+    <div class="header-element">
+        <div class="header-sidebar-menu">
+            <div style="padding-left: 1px;">&#xe775;</div>
+        </div>
+    </div>
+    <!-- header actions -->
+    <div class="header-actions">
+        <!-- theme mode switch button -->
+        <span class="header-theme-btn header-element">
+            <i class="fas fa-adjust"></i>
+        </span>
+        <!-- back to home page text -->
+        <span class="home-link header-element">
+            <a href="/">Horbynz hub</a>
+        </span>
+    </div>
+    <!-- toggle banner -->
+    <div class="banner">
+        <div class="blog-title header-element">
+            <a href="/">Horbynz hub</a>
+        </div>
+        <div class="post-title header-element">
+            <a href="#" class="post-name">eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）</a>
+        </div>
+    </div>
+</header>
+
+        <!-- fixed footer -->
+        <footer class="footer-fixed">
+    <!-- donate button -->
+
+    <!-- back to top button -->
+    <div class="footer-fixed-btn footer-fixed-btn--hidden back-top">
+        <div>&#xe639;</div>
+    </div>
+</footer>
+
+        <!-- wrapper -->
+        <div class="wrapper">
+            <div class="site-intro" style="    height:50vh;
+">
+    <!-- 主页  -->
+    <!-- 404页  -->
+    <div class="site-intro-placeholder"></div>
+    <div class="site-intro-img" style="background-image: url(/intro/post-bg.png)"></div>
+    <div class="site-intro-meta">
+        <!-- 标题  -->
+        <h1 class="intro-title">
+            <!-- 主页  -->
+                eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）
+            <!-- 404 -->
+        </h1>
+        <!-- 副标题 -->
+        <p class="intro-subtitle">
+            <!-- 主页副标题  -->
+            <!-- 404 -->
+        </p>
+        <!-- 文章页 meta -->
+            <div class="post-intros">
+                <!-- 文章页标签  -->
+                    <div class="post-intro-tags" >
+        <a class="post-tag" href="javascript:void(0);" data-tags="translation">translation</a>
+</div>
+
+                <!-- 文章字数统计 -->
+                    <div class="post-intro-read">
+                        <span>Word count: <span class="post-count word-count">4.2k</span>Reading time: <span class="post-count reading-time">17 min</span></span>
+                    </div>
+                <div class="post-intro-meta">
+                    <!-- 撰写日期 -->
+                    <span class="iconfont-archer post-intro-calander">&#xe676;</span>
+                    <span class="post-intro-time">2026/12/03</span>
+                    <!-- busuanzi -->
+                        <span id="busuanzi_container_page_pv" class="busuanzi-pv">
+                            <span class="iconfont-archer post-intro-busuanzi">&#xe602;</span>
+                            <span id="busuanzi_value_page_pv"></span>
+                        </span>
+                    <!-- 文章分享 -->
+                    <span class="share-wrapper">
+                        <span class="iconfont-archer share-icon">&#xe71d;</span>
+                        <span class="share-text">Share</span>
+                        <ul class="share-list">
+                            <li class="iconfont-archer share-qr" data-type="qr">&#xe75b;
+                                <div class="share-qrcode"></div>
+                            </li>
+                            <li class="iconfont-archer" data-type="weibo">&#xe619;</li>
+                            <li class="iconfont-archer" data-type="qzone">&#xe62e;</li>
+                            <li class="iconfont-archer" data-type="twitter">&#xe634;</li>
+                            <li class="iconfont-archer" data-type="facebook">&#xe67a;</li>
+                        </ul>
+                    </span>
+                </div>
+            </div>
+    </div>
+</div>
+
+            <script>
+  // get user agent
+  function getBrowserVersions() {
+    var u = window.navigator.userAgent
+    return {
+      userAgent: u,
+      trident: u.indexOf('Trident') > -1, //IE内核
+      presto: u.indexOf('Presto') > -1, //opera内核
+      webKit: u.indexOf('AppleWebKit') > -1, //苹果、谷歌内核
+      gecko: u.indexOf('Gecko') > -1 && u.indexOf('KHTML') == -1, //火狐内核
+      mobile: !!u.match(/AppleWebKit.*Mobile.*/), //是否为移动终端
+      ios: !!u.match(/\(i[^;]+;( U;)? CPU.+Mac OS X/), //ios终端
+      android: u.indexOf('Android') > -1 || u.indexOf('Linux') > -1, //android终端或者uc浏览器
+      iPhone: u.indexOf('iPhone') > -1 || u.indexOf('Mac') > -1, //是否为iPhone或者安卓QQ浏览器
+      iPad: u.indexOf('iPad') > -1, //是否为iPad
+      webApp: u.indexOf('Safari') == -1, //是否为web应用程序，没有头部与底部
+      weixin: u.indexOf('MicroMessenger') == -1, //是否为微信浏览器
+      uc: u.indexOf('UCBrowser') > -1, //是否为android下的UC浏览器
+    }
+  }
+  var browser = {
+    versions: getBrowserVersions(),
+  }
+  console.log('userAgent: ' + browser.versions.userAgent)
+
+  // callback
+  function fontLoaded() {
+    console.log('font loaded')
+    if (document.getElementsByClassName('site-intro-meta')) {
+      document
+        .getElementsByClassName('intro-title')[0]
+        .classList.add('intro-fade-in')
+      document
+        .getElementsByClassName('intro-subtitle')[0]
+        .classList.add('intro-fade-in')
+      var postIntros = document.getElementsByClassName('post-intros')[0]
+      if (postIntros) {
+        postIntros.classList.add('post-fade-in')
+      }
+    }
+  }
+
+  // UC不支持跨域，所以直接显示
+  function asyncCb() {
+    if (browser.versions.uc) {
+      console.log('UCBrowser')
+      fontLoaded()
+    } else {
+      WebFont.load({
+        custom: {
+          families: ['Oswald-Regular'],
+        },
+        loading: function () {
+          // 所有字体开始加载
+          // console.log('font loading');
+        },
+        active: function () {
+          // 所有字体已渲染
+          fontLoaded()
+        },
+        inactive: function () {
+          // 字体预加载失败，无效字体或浏览器不支持加载
+          console.log('inactive: timeout')
+          fontLoaded()
+        },
+        timeout: 5000, // Set the timeout to two seconds
+      })
+    }
+  }
+
+  function asyncErr() {
+    console.warn('script load from CDN failed, will load local script')
+  }
+
+  // load webfont-loader async, and add callback function
+  function async(u, cb, err) {
+    var d = document,
+      t = 'script',
+      o = d.createElement(t),
+      s = d.getElementsByTagName(t)[0]
+    o.src = u
+    if (cb) {
+      o.addEventListener(
+        'load',
+        function (e) {
+          cb(null, e)
+        },
+        false
+      )
+    }
+    if (err) {
+      o.addEventListener(
+        'error',
+        function (e) {
+          err(null, e)
+        },
+        false
+      )
+    }
+    s.parentNode.insertBefore(o, s)
+  }
+
+  var asyncLoadWithFallBack = function (arr, success, reject) {
+    var currReject = function () {
+      reject()
+      arr.shift()
+      if (arr.length) async(arr[0], success, currReject)
+    }
+
+    async(arr[0], success, currReject)
+  }
+
+  asyncLoadWithFallBack(
+    [
+      'https://cdn.jsdelivr.net/npm/webfontloader@1.6.28/webfontloader.min.js',
+      'https://cdn.bootcss.com/webfont/1.6.28/webfontloader.js',
+      "/lib/webfontloader.min.js",
+    ],
+    asyncCb,
+    asyncErr
+  )
+</script>
+
+            <img class="loading" src="/assets/loading.svg" style="display: block; margin: 6rem auto 0 auto; width: 6rem; height: 6rem;" alt="loading">
+            <div class="container container-unloaded">
+                <main class="main post-page">
+    <article class="article-entry">
+        <blockquote>
+<p>原文地址：<a
+target="_blank" rel="noopener" href="https://medium.com/@yunwei356/ebpf-tutorial-precisely-isolating-established-tcp-connections-9d08644b44b4">eBPF
+Tutorial: Precisely Isolating Established TCP Connections</a></p>
+</blockquote>
+<p>一个出站 IP
+地址刚被添加到威胁情报（threat-intelligence）黑名单，你的防火墙现在可以拒绝到这个地址的新连接了。但当你现在检查
+<code>netstat</code>，你发现一个服务已经与这个目标地址保持了一个存活 TCP
+session。你需要立即关闭这个连接，但不能杀死进程，不能影响到不相关的流量，也不能白白让这个连接到达超时</p>
+<p>这个咋一看很简单的要求，在传统工具这里却非常难做到：</p>
+<ul>
+<li><strong>杀死进程</strong>肯定会影响到所有它建立的连接，而不仅仅是那个有问题的。更坏的是，进程是有可能在下次重启之后继续向相同的有问题地址发起重连的</li>
+<li><strong>防火墙规则</strong>只能拦截新连接，但对之前已经建立的连接没有任何影响。即使通过
+<code>iptables -m state --state ESTABLISHED</code>
+匹配到已经存活的连接，但也只是过滤它后续的数据包，而不能把整个存活的连接断开</li>
+<li><strong>用户态工具</strong>（比如
+<code>tcpkill</code>）确实可以观测数据包，然后注入一个 TCP RST
+返回响应。但这个方法会引起资源竞争：在这个工具观测到连接的时候，到真正发送
+RST 之间，socket 状态是有可能改变的。而且 RST
+注入需要猜测正确的序列号，这会导致在加密隧道或者某些网络环境中可能会失败</li>
+</ul>
+<p>我们需要的是一个内核层面的机制，用来自动地识别和销毁一个特定的 socket
+对象，并且没有任何资源竞争等副作用。这就是 Linux 6.5
+引入的内核函数（kfunc）<code>bpf_sock_destroy</code></p>
+<p>本教程通过 BPF 迭代器（iterator）实现一个命令行工具，用来遍历内核的
+TCP socket 表，根据特定的 IPv4
+地址和端口，找到已经建立的连接，然后按需销毁它们。你将学到 BPF
+迭代器是怎么在安全的前提下，带锁遍历内核数据结构，以及像
+<code>bpf_sock_destroy</code> 这样的 Kfuncs（<em>译者注：Kfuncs
+是一个专用名词，和内核函数不是同样的概念，因此不译，并且后文这个词总是首字母大写</em>）是怎样将内核操作暴露给
+BPF 程序的</p>
+<blockquote>
+<p>完整的代码：<a
+target="_blank" rel="noopener" href="https://github.com/eunomia-bpf/bpf-developer-tutorial/tree/main/src/51-tcp-quarantine">https://github.com/eunomia-bpf/bpf-developer-tutorial/tree/main/src/51-tcp-quarantine</a></p>
+</blockquote>
+<h1 id="背景bpf-迭代和-kfuncs">背景：BPF 迭代和 Kfuncs</h1>
+<p>在跳入代码之前，先理解怎么实现这个工具的两个内核特征</p>
+<h1 id="bpf-迭代器">BPF 迭代器</h1>
+<p>一个 BPF 迭代器是一个特定类型的 BPF
+程序，内核会重复去调用它，每次迭代都会对某个内核数据结构元素进行一次访问。和
+tracepoint 或者 kprobe
+不同的是，这两个只能在特定时间产生时触发，而迭代器可以按需来访问内核状态</p>
+<p>在进程的网络 namespace（network namespace）中，TCP
+迭代器（<code>SEC("iter/tcp")</code>）会在触发时遍历所有的 TCP
+socket。用户态通过读取一个迭代器程序的文件描述符会开始遍历，每次用户态调用
+<code>read()</code> 系统调用的时候，就会导致内核在这一堆 socket
+对象上面去调用你的 BPF callback。当 <code>read()</code> 返回
+0（EOF）的时候，遍历结束</p>
+<p>在调用你的 callback
+的时候，是内核来控制遍历、持有合适的锁，所以在读取 socket
+状态并且操作它的时候可以视为不存在资源竞争</p>
+<h1 id="kfuncs">Kfuncs</h1>
+<p>Kfuncs 是针对 BPF 程序的一种机制，用来直接调用特定的内核函数。和之前
+ABI 固定不变（<em>译者注：可理解为函数签名不变</em>）的 BPF helper
+函数相比，Kfuncs 是 BPF 可以直接调用的普通的内核函数（<em>译者注：原来的
+helper 函数可类比用户态通过系统调用进入内核，BPF 程序也通过 helper
+函数进入内核。而 Kfuncs 是直接在 BPF
+程序上进入内核，没有中间商</em>）。Kfuncs 因此可以做一些 helper
+函数不能做的事，比如在一个复杂业务中直接修改内核状态</p>
+<p>这个 <code>bpf_sock_destroy</code> Kfuncs，随着 Linux 6.5（详见
+<code>4ddbcb886268af8d12a23e6640b39d1d9c652b1b</code>
+这个提交记录）引入，允许一个运行在迭代器上下文的 BPF 程序强制关闭一个
+socket 对象。内核随后会执行完整的协议层面的销毁，从哈希表中移除这个
+socket，以合适的方式发送
+FIN/RST，然后释放资源。这些都是同步进行的，当这个 Kfuncs
+返回的时候，对应的 socket 对象就被销毁了</p>
+<h1 id="这个工具的原理">这个工具的原理</h1>
+<p>这个 <code>tcp_quarantine</code>
+工具将上述两个特征合并到一个特定的工作流中：</p>
+<ol type="1">
+<li>用户态指定一个远端的 IPv4 地址和端口。默认执行的是
+dry-run（试运行），只预演、不实际生效；若要进入 apply
+mode（应用模式），还需要提供一个本地 IPv4
+地址和端口，并从试运行输出中复制该地址和端口</li>
+<li>BPF 程序用这些参数来加载，嵌入其只读数据部分</li>
+<li>用户态打开一个迭代器文件描述符，然后从中读取数据，这会触发内核在所有
+TCP socket 上调用一次 BPF callback</li>
+<li>对于每个 socket 对象，BPF callback 会检查这是否一个 IPv4
+地址？是否处于 ESTABLISHED 状态？是否匹配特定的远端地址和端口？如果在
+apply mode，是否还匹配本地地址和端口？</li>
+<li>一旦 socket 匹配，就会输出到终端并开始累计，一旦五元组匹配就会调用
+<code>bpf_sock_destroy</code></li>
+<li>在遍历完成之后，用户态会从 BPF 程序的 BSS
+段读取统计信息然后输出结果</li>
+</ol>
+<p>最后一轮匹配和销毁都在同一个迭代器 callback
+中通过同一个套接字完成。dry-run 和 apply mode 是分开遍历的，所以 TCP
+连接可能在它们之间消失；在这种情况下，apply mode 会安全报告
+<code>matched=0</code></p>
+<h1 id="代码实现">代码实现</h1>
+<p>实现分为 3
+个源文件：一个共享的头文件定义了用于统计的数据结构，一个定义执行实际遍历和销毁的
+BPF 程序，最后一个定义用来编排（orchestrate）所有事情的用户态加载器</p>
+<h1 id="统计信息">统计信息</h1>
+<p><code>tcp_quarantine.h</code> 定义了 BPF
+程序在遍历期间进行更新的计数器，随后由用户态进去读取：</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">/* SPDX-License-Identifier: (LGPL-2.1 OR BSD-2-Clause) */</span></span><br><span class="line"><span class="meta">#<span class="keyword">ifndef</span> __TCP_QUARANTINE_H</span></span><br><span class="line"><span class="meta">#<span class="keyword">define</span> __TCP_QUARANTINE_H</span></span><br><span class="line"></span><br><span class="line"><span class="class"><span class="keyword">struct</span> <span class="title">quarantine_stats</span> &#123;</span></span><br><span class="line">	<span class="type">unsigned</span> <span class="type">long</span> <span class="type">long</span> scanned;</span><br><span class="line">	<span class="type">unsigned</span> <span class="type">long</span> <span class="type">long</span> established;</span><br><span class="line">	<span class="type">unsigned</span> <span class="type">long</span> <span class="type">long</span> matched;</span><br><span class="line">	<span class="type">unsigned</span> <span class="type">long</span> <span class="type">long</span> destroyed;</span><br><span class="line">	<span class="type">unsigned</span> <span class="type">long</span> <span class="type">long</span> failed;</span><br><span class="line">&#125;;</span><br><span class="line"></span><br><span class="line"><span class="meta">#<span class="keyword">endif</span> <span class="comment">/* __TCP_QUARANTINE_H */</span></span></span><br></pre></td></tr></table></figure>
+<p>这 5 个计数器从前往后分别用来跟踪已经检查过的 socket
+对象总数，已经建立的 IPv4 连接总数，已经匹配的五元组 socket
+对象总数，已经成功销毁的 socket 对象总数（只有在 apply mode 生效），以及
+<code>bpf_sock_destroy</code> 调用失败的次数</p>
+<h1 id="bpf-迭代器程序">BPF 迭代器程序</h1>
+<p><code>tcp_quarantine.bpf.c</code>
+是内核态代码，<code>SEC("iter/tcp")</code>
+段名注解（annotation）告诉加载器这是一个 TCP 迭代器程序：</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// SPDX-License-Identifier: GPL-2.0</span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&quot;vmlinux.h&quot;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;bpf/bpf_core_read.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;bpf/bpf_endian.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;bpf/bpf_helpers.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&quot;tcp_quarantine.h&quot;</span></span></span><br><span class="line"></span><br><span class="line"><span class="meta">#<span class="keyword">define</span> AF_INET 2</span></span><br><span class="line"><span class="meta">#<span class="keyword">define</span> TCP_ESTABLISHED 1</span></span><br><span class="line"></span><br><span class="line"><span class="type">char</span> LICENSE[] SEC(<span class="string">&quot;license&quot;</span>) = <span class="string">&quot;GPL&quot;</span>;</span><br><span class="line"></span><br><span class="line"><span class="type">const</span> <span class="keyword">volatile</span> __u32 target_addr;</span><br><span class="line"><span class="type">const</span> <span class="keyword">volatile</span> __u16 target_port;</span><br><span class="line"><span class="type">const</span> <span class="keyword">volatile</span> __u32 target_local_addr;</span><br><span class="line"><span class="type">const</span> <span class="keyword">volatile</span> __u16 target_local_port;</span><br><span class="line"><span class="type">const</span> <span class="keyword">volatile</span> <span class="type">bool</span> apply;</span><br><span class="line"></span><br><span class="line"><span class="class"><span class="keyword">struct</span> <span class="title">quarantine_stats</span> <span class="title">stats</span>;</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">extern</span> <span class="type">int</span> <span class="title function_">bpf_sock_destroy</span><span class="params">(<span class="keyword">struct</span> sock_common *sock)</span> __ksym;</span><br><span class="line"></span><br><span class="line">SEC(<span class="string">&quot;iter/tcp&quot;</span>)</span><br><span class="line"><span class="type">int</span> <span class="title function_">quarantine_tcp</span><span class="params">(<span class="keyword">struct</span> bpf_iter__tcp *ctx)</span></span><br><span class="line">&#123;</span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">sock_common</span> *<span class="title">sk</span> =</span> ctx-&gt;sk_common;</span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">seq_file</span> *<span class="title">seq</span> =</span> ctx-&gt;meta-&gt;seq;</span><br><span class="line">	__u32 dst_addr, local_addr;</span><br><span class="line">	__u32 dst_host, local_host;</span><br><span class="line">	__u16 dst_port;</span><br><span class="line">	__u16 local_port;</span><br><span class="line">	__u16 family;</span><br><span class="line">	__u8 state;</span><br><span class="line">	<span class="type">int</span> err;</span><br><span class="line"></span><br><span class="line">	<span class="keyword">if</span> (!sk)</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line"></span><br><span class="line">	stats.scanned++;</span><br><span class="line">	family = BPF_CORE_READ(sk, skc_family);</span><br><span class="line">	state = BPF_CORE_READ(sk, skc_state);</span><br><span class="line">	<span class="keyword">if</span> (family != AF_INET || state != TCP_ESTABLISHED)</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line"></span><br><span class="line">	stats.established++;</span><br><span class="line">	dst_addr = BPF_CORE_READ(sk, skc_daddr);</span><br><span class="line">	dst_port = BPF_CORE_READ(sk, skc_dport);</span><br><span class="line">	<span class="keyword">if</span> (dst_addr != target_addr || dst_port != bpf_htons(target_port))</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line">	local_addr = BPF_CORE_READ(sk, skc_rcv_saddr);</span><br><span class="line">	local_port = BPF_CORE_READ(sk, skc_num);</span><br><span class="line">	<span class="keyword">if</span> (apply &amp;&amp; (local_addr != target_local_addr ||</span><br><span class="line">		      local_port != target_local_port))</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line"></span><br><span class="line">	stats.matched++;</span><br><span class="line">	local_host = bpf_ntohl(local_addr);</span><br><span class="line">	dst_host = bpf_ntohl(dst_addr);</span><br><span class="line">	BPF_SEQ_PRINTF(seq,</span><br><span class="line">		       <span class="string">&quot;MATCH local=%u.%u.%u.%u:%u remote=%u.%u.%u.%u:%u\n&quot;</span>,</span><br><span class="line">		       local_host &gt;&gt; <span class="number">24</span>, (local_host &gt;&gt; <span class="number">16</span>) &amp; <span class="number">0xff</span>,</span><br><span class="line">		       (local_host &gt;&gt; <span class="number">8</span>) &amp; <span class="number">0xff</span>, local_host &amp; <span class="number">0xff</span>, local_port,</span><br><span class="line">		       dst_host &gt;&gt; <span class="number">24</span>, (dst_host &gt;&gt; <span class="number">16</span>) &amp; <span class="number">0xff</span>,</span><br><span class="line">		       (dst_host &gt;&gt; <span class="number">8</span>) &amp; <span class="number">0xff</span>, dst_host &amp; <span class="number">0xff</span>, target_port);</span><br><span class="line">	<span class="keyword">if</span> (!apply)</span><br><span class="line">		<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line"></span><br><span class="line">	err = bpf_sock_destroy(sk);</span><br><span class="line">	<span class="keyword">if</span> (err)</span><br><span class="line">		stats.failed++;</span><br><span class="line">	<span class="keyword">else</span></span><br><span class="line">		stats.destroyed++;</span><br><span class="line"></span><br><span class="line">	<span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+<p>来一段段看关键代码：</p>
+<p><strong>配置变量</strong>：5 个 <code>const volatile</code>
+变量在程序只读数据段（<code>.rodata</code>）保存了远端 endpoint
+信息、本地 endpoint 信息（可选）和 apply mode 启用标识。用户态在打开
+skeleton（<em>译者注：内核态程序编译出来之后被称为
+skeleton</em>）之后，在加载内核态程序之前，会把数据写入这些变量。eBPF
+校验器会在 <code>apply</code> 为假时禁止访问后续的匹配与销毁逻辑</p>
+<p><strong>Kfunc
+声明</strong>：<code>extern int bpf_sock_destroy(struct sock_common *sock) __ksym;</code>
+这一行将 <code>bpf_sock_destroy</code>
+声明为一个外部的内核符号。<code>__ksum</code>
+注解告诉加载器在加载阶段通过查找内核符号来解析</p>
+<p><strong>CO-RE
+方式访问</strong>：<code>BPF_CORE_READ(sk, skc_family)</code> 使用了
+BTF（BPF Type Format）信息来读去 socket 结构体中的
+<code>skc_family</code> 字段。这是 CO-RE（Compile Once, Run
+Everywhere）机制的一部分：编译出来的 BPF
+程序包含一些加载器嵌入的重定向信息，这些信息来自于当前内核的 BTF
+数据。那么从某个内核版本编译出来的 BPF
+程序，也可以在其他内核版本中运行，即使不同版本的内核中数据结构字段偏移不一致</p>
+<p><strong>处理网络字节序</strong>：远端和本地地址使用了网络字节序（<code>inet_pton()</code>
+返回的）。远端 <code>skc_dport</code> 也是网络字节序，这就可以与
+<code>bpf_htons(target_port)</code> 进行比较，但本地
+<code>skc_num</code> 已经是主机字节序了</p>
+<p><strong>渐进式过滤</strong>：callback 一开始计算所有 socket
+对象数量（<code>scanned</code>），然后计算已经建立的 IPv4 的 socket
+对象数量（<code>established</code>），然后是匹配远端的。dry-run 以
+<code>MATCH local=... remote=...</code> 的格式输出每个候补结果，apply
+mode 在累加 <code>matched</code>
+或者销毁资源前，会继续检查这些候补结果。这里不能销毁匹配远端的数据，这是有意为之的</p>
+<h1 id="用户态加载器">用户态加载器</h1>
+<p><code>tcp_quarantine.c</code> 负责命令行参数解析，BPF
+程序生命周期管理，以及输出结果：</p>
+<figure class="highlight c"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// SPDX-License-Identifier: (LGPL-2.1 OR BSD-2-Clause)</span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;arpa/inet.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;bpf/bpf.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&lt;bpf/libbpf.h&gt;</span></span></span><br><span class="line"><span class="meta">#<span class="keyword">include</span> <span class="string">&quot;tcp_quarantine.skel.h&quot;</span></span></span><br><span class="line"></span><br><span class="line"><span class="type">static</span> <span class="class"><span class="keyword">struct</span> &#123;</span></span><br><span class="line">	<span class="type">const</span> <span class="type">char</span> *remote_argument;</span><br><span class="line">	<span class="type">const</span> <span class="type">char</span> *local_argument;</span><br><span class="line">	<span class="type">bool</span> apply;</span><br><span class="line">&#125; env;</span><br><span class="line"></span><br><span class="line"><span class="class"><span class="keyword">struct</span> <span class="title">endpoint</span> &#123;</span></span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">in_addr</span> <span class="title">address</span>;</span></span><br><span class="line">	<span class="type">unsigned</span> <span class="type">int</span> port;</span><br><span class="line">	<span class="type">char</span> text[INET_ADDRSTRLEN + <span class="number">7</span>];</span><br><span class="line">&#125;;</span><br><span class="line"></span><br><span class="line"><span class="comment">/* Argument validation and endpoint parsing are omitted here. */</span></span><br><span class="line"><span class="type">static</span> <span class="type">int</span> <span class="title function_">parse_args</span><span class="params">(<span class="type">int</span> argc, <span class="type">char</span> **argv)</span>;</span><br><span class="line"><span class="type">static</span> <span class="type">int</span> <span class="title function_">parse_endpoint</span><span class="params">(<span class="type">const</span> <span class="type">char</span> *value, <span class="keyword">struct</span> endpoint *endpoint)</span>;</span><br><span class="line"></span><br><span class="line"><span class="type">static</span> <span class="type">int</span> <span class="title function_">run_iterator</span><span class="params">(<span class="keyword">struct</span> bpf_program *program)</span></span><br><span class="line">&#123;</span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">bpf_link</span> *<span class="title">link</span>;</span></span><br><span class="line">	<span class="type">char</span> buffer[<span class="number">4096</span>];</span><br><span class="line">	<span class="type">int</span> iter_fd, length;</span><br><span class="line"></span><br><span class="line">	link = bpf_program__attach_iter(program, <span class="literal">NULL</span>);</span><br><span class="line">	iter_fd = bpf_iter_create(bpf_link__fd(link));</span><br><span class="line">	<span class="keyword">while</span> ((length = read(iter_fd, buffer, <span class="keyword">sizeof</span>(buffer))) &gt; <span class="number">0</span>)</span><br><span class="line">		fwrite(buffer, <span class="number">1</span>, length, <span class="built_in">stdout</span>);</span><br><span class="line"></span><br><span class="line">	close(iter_fd);</span><br><span class="line">	bpf_link__destroy(link);</span><br><span class="line">	<span class="keyword">return</span> length &lt; <span class="number">0</span> ? -errno : <span class="number">0</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="type">int</span> <span class="title function_">main</span><span class="params">(<span class="type">int</span> argc, <span class="type">char</span> **argv)</span></span><br><span class="line">&#123;</span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">tcp_quarantine_bpf</span> *<span class="title">skel</span>;</span></span><br><span class="line">	<span class="class"><span class="keyword">struct</span> <span class="title">endpoint</span> <span class="title">remote</span> =</span> &#123;&#125;, local = &#123;&#125;;</span><br><span class="line"></span><br><span class="line">	parse_args(argc, argv);</span><br><span class="line">	parse_endpoint(env.remote_argument, &amp;remote);</span><br><span class="line">	<span class="keyword">if</span> (env.apply)</span><br><span class="line">		parse_endpoint(env.local_argument, &amp;local);</span><br><span class="line"></span><br><span class="line">	skel = tcp_quarantine_bpf__open();</span><br><span class="line">	skel-&gt;rodata-&gt;target_addr = remote.address.s_addr;</span><br><span class="line">	skel-&gt;rodata-&gt;target_port = remote.port;</span><br><span class="line">	skel-&gt;rodata-&gt;target_local_addr = local.address.s_addr;</span><br><span class="line">	skel-&gt;rodata-&gt;target_local_port = local.port;</span><br><span class="line">	skel-&gt;rodata-&gt;apply = env.apply;</span><br><span class="line"></span><br><span class="line">	tcp_quarantine_bpf__load(skel);</span><br><span class="line">	run_iterator(skel-&gt;progs.quarantine_tcp);</span><br><span class="line"></span><br><span class="line">	<span class="built_in">printf</span>(<span class="string">&quot;SUMMARY mode=%s matched=%llu destroyed=%llu failed=%llu\n&quot;</span>,</span><br><span class="line">	       env.apply ? <span class="string">&quot;apply&quot;</span> : <span class="string">&quot;dry-run&quot;</span>,</span><br><span class="line">	       skel-&gt;bss-&gt;stats.matched,</span><br><span class="line">	       skel-&gt;bss-&gt;stats.destroyed,</span><br><span class="line">	       skel-&gt;bss-&gt;stats.failed);</span><br><span class="line">	tcp_quarantine_bpf__destroy(skel);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+<p>代码逻辑如下：</p>
+<ol type="1">
+<li><strong>打开
+skeleton</strong>：<code>tcp_quarantine_bpf__open()</code> 解析内嵌的
+BPF 中间文件（<code>.obj</code>）但此时还不会加载到内存</li>
+<li><strong>配置参数</strong>：我们将远端的 endpoint 信息、本地可选的
+endpoint 信息和 apply mode 是否启用的标识，在调用 <code>load()</code>
+之前写入了 <code>skel-&gt;rodata-&gt;*</code></li>
+<li><strong>加载程序</strong>：<code>tcp_quarantine_bpf__load()</code>
+将 BPF 程序加载到内核。校验器运行时，会将 BTF
+重定向信息嵌入进去，并且解析 Kfuncs 符号</li>
+<li><strong>运行迭代器</strong>：<code>run_iterator()</code>
+负责绑定程序，然后创建一个迭代器文件描述符，最后从中读取数据直至遇到
+EOF。这个读取循环会驱动内核在每个 TCP socket 上调用我们的 BPF
+callback</li>
+<li><strong>读取结果</strong>：在遍历结束的时候，我们从
+<code>skel-&gt;bss-&gt;stats</code> 中读取统计信息。BSS
+段会自动进行内存映射（memory-mapped），所以这些读取操作只是访问了共享内存</li>
+</ol>
+<p>内核态迭代器 callback 用 <code>BPF_SEQ_PRINTF</code>
+写入每个候补结果。而用户态的 <code>read()</code>
+循环将这些迭代器输出拷贝到标准输出（stdout），当然这是 dry-run
+的逻辑。实际的汇总结果还是来自 BSS 段</p>
+<h1 id="网络-namespace-边界">网络 namespace 边界</h1>
+<p>当用户态进程触发 TCP BPF 迭代器时，迭代器会在网络 namespace
+中遍历所有 socket
+对象，这个时候什么能做什么不能做有一个很重要的边界在这里。工具只能看见也只能操作它自己网络
+namespace 中的连接</p>
+<p>如果你需要在一个容器或者一个 namespace 中关闭连接，首先要通过
+<code>nsenter</code> 进入特定的 namespace：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">sudo nsenter --net=/proc/&lt;target-pid&gt;/ns/net -- ./tcp_quarantine \  </span><br><span class="line">203.0.113.99:443</span><br></pre></td></tr></table></figure>
+<p>这里 <code>&lt;target-pid&gt;</code> 是目标网络 namespace 任意进程的
+PID，<code>--net</code> 标识只修改网络 namespace 而不修改挂载
+namespace，所以这个工具才可以访问网络</p>
+<h1 id="应用能看见什么">应用能看见什么</h1>
+<p>当 <code>bpf_sock_destroy</code> 销毁一个 socket
+对象时，内核会执行协议层面的关闭。应用能看到的具体错误，取决于被销毁的是连接的哪一端，以及它接下来尝试执行什么操作：</p>
+<ul>
+<li>Linux 上游的 TCP 自测套件（Linux selftest）期望客户端收到
+<code>ECONNABORTED</code>，期待服务端收到 <code>ECONNRESET</code></li>
+<li>在 <code>SIGPIPE</code> 信号中写会产生 <code>EPIPE</code></li>
+<li>具体行为会根据内核版本和操作的时间而有所不同</li>
+</ul>
+<p>将任何这些结果视作应用态关闭连接的证据，但需要通过应用与内核版本来确定具体的行为</p>
+<h1 id="构建与运行">构建与运行</h1>
+<p>构建工具：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">cd src/51-tcp-quarantine</span><br><span class="line">make clean</span><br><span class="line">make -j2</span><br></pre></td></tr></table></figure>
+<p><strong>dry-run
+模式</strong>（默认）可以产生遍历结果，除此之外什么事情都不会做</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sudo ./tcp_quarantine 127.0.0.1:42063</span><br></pre></td></tr></table></figure>
+<p>将其中一个 <code>MATCH</code> 行包含的本地 endpoint 复制到 apply
+mode，这样就可以关闭由这四元组指定的连接了：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sudo ./tcp_quarantine --apply 127.0.0.1:55490 127.0.0.1:42063</span><br></pre></td></tr></table></figure>
+<p>命令行工具 usage 如下：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">Usage: ./tcp_quarantine [--apply LOCAL_IPV4:PORT] REMOTE_IPV4:PORT [--verbose]</span><br><span class="line"></span><br><span class="line">Options:</span><br><span class="line">  -a, --apply IPv4:PORT   local endpoint selected from dry-run output</span><br><span class="line">  -v, --verbose           print libbpf diagnostics</span><br><span class="line">  -h, --help              show this help</span><br></pre></td></tr></table></figure>
+<h1 id="测试场景">测试场景</h1>
+<p>试想一个服务有两个到同一远端地址的存活连接。普通的 dry-run
+将这两个候补信息都输出出来，当你将一个本地 endpoint 复制到 apply mode
+时，此时只会选择其中一个连接：</p>
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">MATCH local=127.0.0.1:55490 remote=127.0.0.1:42063</span><br><span class="line">MATCH local=127.0.0.1:55494 remote=127.0.0.1:42063</span><br><span class="line">SUMMARY mode=dry-run remote=127.0.0.1:42063 scanned=8 established=6 matched=2 destroyed=0 failed=0</span><br><span class="line">MATCH local=127.0.0.1:55490 remote=127.0.0.1:42063</span><br><span class="line">SUMMARY mode=apply remote=127.0.0.1:42063 local=127.0.0.1:55490 scanned=7 established=5 matched=1 destroyed=1 failed=0</span><br></pre></td></tr></table></figure>
+<p>输出中 socket 数量和端口完全不相等。但重要的是，dry-run
+列出了所有远程信息而不做任何事，apply mode 除了输出
+<code>matched=1 destroyed=1</code> 外，还保留了另一个 socket
+对象不变</p>
+<h1 id="运行要求">运行要求</h1>
+<p>内核：Linux 6.5+（这个时候才引入 <code>bpf_sock_destroy</code>）
+BTF：需要（<code>CONFIG_DEBUG_INFO_BTF=y</code>） 内核配置：
+<figure class="highlight shell"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">CONFIG_BPF=y</span><br><span class="line">CONFIG_BPF_SYSCALL=y</span><br><span class="line">CONFIG_BPF_JIT=y</span><br><span class="line">CONFIG_BPF_EVENTS=y</span><br><span class="line">CONFIG_DEBUG_INFO_BTF=y</span><br><span class="line">CONFIG_INET=y</span><br><span class="line">CONFIG_PROC_FS=y</span><br></pre></td></tr></table></figure> BPF JIT：必须开启。通过
+<code>CONFIG_BPF_JIT_ALWAYS_ON</code> 编译的内核是不存在运行时信息的
+架构：在 x86_64 通过测试 权限：需要超级用户</p>
+<p>如果加载失败了，工具会输出内核错误以及一个运行要求的检查列表，帮助你诊断问题</p>
+<h1 id="总结">总结</h1>
+<p>这个教程展示了怎样使用 BPF 迭代器，以及使用
+<code>bpf_sock_destroy</code> Kfuncs 来精确地终止一个特定的 TCP
+连接。不像杀进程、防火墙规则或者用户态 RST 注入，这种方法可以：</p>
+<ul>
+<li>在看见 socket 与操作 socket 之间自动工作，不存在资源竞争</li>
+<li>不需要猜测 TCP 序列号</li>
+<li>不会影响相同进程中不相关的流量</li>
+<li>不受加密隧道或异常网络配置的影响</li>
+</ul>
+<p>工具使用完整的 IPv4 四元组作为它安全关闭连接的依据。可能未来会扩展
+IPv6、进程/cgroup 属性、多 namespace
+编排支持，甚至向威胁情报系统投喂数据，但更广泛的通配符依据就超出了本教程的范围</p>
+<blockquote>
+<p>为了学习更多 eBPF 知识，可以访问我们的 <a
+target="_blank" rel="noopener" href="https://github.com/eunomia-bpf/bpf-developer-tutorial">教程仓库</a>
+或者我们的 <a target="_blank" rel="noopener" href="https://eunomia.dev/tutorials/">网站</a></p>
+</blockquote>
+<p>引用资料如下</p>
+<ul>
+<li><a
+target="_blank" rel="noopener" href="https://github.com/torvalds/linux/commit/4ddbcb886268af8d12a23e6640b39d1d9c652b1b"><code>bpf_sock_destroy</code>
+的内核提交记录</a></li>
+<li><a
+target="_blank" rel="noopener" href="https://github.com/torvalds/linux/blob/master/tools/testing/selftests/bpf/progs/sock_destroy_prog.c">上游
+Linux 源码的 sock_destroy 自测套件（BPF 程序端）</a></li>
+<li><a
+target="_blank" rel="noopener" href="https://github.com/torvalds/linux/blob/master/tools/testing/selftests/bpf/prog_tests/sock_destroy.c">上游
+Linux 源码的 sock_destroy 自测套件（用户态测试端）</a></li>
+</ul>
+
+    </article>
+    <!-- license -->
+        <div class="license-wrapper">
+            <p>Author：<a href="https://horbyn.github.io">Horbyn</a>
+            <p>Link：<a href="https://horbyn.github.io/2026/12/03/trans-4/">https://horbyn.github.io/2026/12/03/trans-4/</a>
+            <p>Publish date：<a href="https://horbyn.github.io/2026/12/03/trans-4/">December 3rd 2026, 9:14:15 pm</a>
+            <p>Update date：<a href="https://horbyn.github.io/2026/12/03/trans-4/">December 20th 2026, 12:02:07 am</a>
+            <p>License：本文采用<a rel="license noopener" target="_blank" href="http://creativecommons.org/licenses/by-nc/4.0/">知识共享署名-非商业性使用 4.0 国际许可协议</a>进行许可</p>
+        </div>
+    <!-- paginator -->
+    <ul class="post-paginator">
+        <li class="next">
+                <div class="nextSlogan">Next Post</div>
+                <a href="/2026/12/10/trans-5/" title="C++ 中惯用的事件循环（译文）">
+                    <div class="nextTitle">C++ 中惯用的事件循环（译文）</div>
+                </a>
+        </li>
+        <li class="previous">
+                <div class="prevSlogan">Previous Post</div>
+                <a href="/2026/12/02/trans-3/" title="GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）">
+                    <div class="prevTitle">GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）</div>
+                </a>
+        </li>
+    </ul>
+    <!-- comment -->
+        <div class="post-comment">
+            <!-- 来必力 City 版安装代码 -->
+
+            
+            
+            
+            <!-- utteranc评论 -->
+
+            <!-- partial('_partial/comment/changyan') -->
+            <!--PC版-->
+
+            
+            
+            
+        </div>
+    <!-- timeliness note -->
+    <!-- idea from: https://hexo.fluid-dev.com/posts/hexo-injector/#%E6%96%87%E7%AB%A0%E6%97%B6%E6%95%88%E6%80%A7%E6%8F%90%E7%A4%BA -->
+    <!-- Mathjax -->
+</main>
+
+                <!-- profile -->
+            </div>
+            <footer class="footer footer-unloaded">
+    <!-- social  -->
+        <div class="social">
+                            <a href="mailto:horbyn@outlook.com" class="iconfont-archer email" title="email" ></a>
+                <a href="https://github.com/horbyn" class="iconfont-archer github" target="_blank" title="github"></a>
+                <span class="iconfont-archer wechat" title="wechat">
+                    <img class="profile-qr" src="/assets/example_qr.jpg" />
+                </span>
+
+        </div>
+    <!-- powered by Hexo  -->
+    <div class="copyright">
+        <span id="hexo-power">Powered by <a href="https://hexo.io/" target="_blank">Hexo</a></span><span class="iconfont-archer power">&#xe635;</span><span id="theme-info">theme <a href="https://github.com/fi3ework/hexo-theme-archer" target="_blank">Archer</a></span>
+    </div>
+    <!-- website approve for Chinese user -->
+    <!-- 不蒜子  -->
+        <div class="busuanzi-container">
+                <span id="busuanzi_container_site_pv">PV: <span id="busuanzi_value_site_pv"></span> :)</span>
+        </div>
+</footer>
+
+        </div>
+        <!-- toc -->
+            <div class="toc-wrapper toc-wrapper-loding" style=    top:50vh;
+>
+                <div class="toc-catalog">
+                    <span class="iconfont-archer catalog-icon">&#xe613;</span><span>CATALOG</span>
+                </div>
+                <ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%83%8C%E6%99%AFbpf-%E8%BF%AD%E4%BB%A3%E5%92%8C-kfuncs"><span class="toc-number">1.</span> <span class="toc-text">背景：BPF 迭代和 Kfuncs</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#bpf-%E8%BF%AD%E4%BB%A3%E5%99%A8"><span class="toc-number">2.</span> <span class="toc-text">BPF 迭代器</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#kfuncs"><span class="toc-number">3.</span> <span class="toc-text">Kfuncs</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%BF%99%E4%B8%AA%E5%B7%A5%E5%85%B7%E7%9A%84%E5%8E%9F%E7%90%86"><span class="toc-number">4.</span> <span class="toc-text">这个工具的原理</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E4%BB%A3%E7%A0%81%E5%AE%9E%E7%8E%B0"><span class="toc-number">5.</span> <span class="toc-text">代码实现</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E7%BB%9F%E8%AE%A1%E4%BF%A1%E6%81%AF"><span class="toc-number">6.</span> <span class="toc-text">统计信息</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#bpf-%E8%BF%AD%E4%BB%A3%E5%99%A8%E7%A8%8B%E5%BA%8F"><span class="toc-number">7.</span> <span class="toc-text">BPF 迭代器程序</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E7%94%A8%E6%88%B7%E6%80%81%E5%8A%A0%E8%BD%BD%E5%99%A8"><span class="toc-number">8.</span> <span class="toc-text">用户态加载器</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E7%BD%91%E7%BB%9C-namespace-%E8%BE%B9%E7%95%8C"><span class="toc-number">9.</span> <span class="toc-text">网络 namespace 边界</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E5%BA%94%E7%94%A8%E8%83%BD%E7%9C%8B%E8%A7%81%E4%BB%80%E4%B9%88"><span class="toc-number">10.</span> <span class="toc-text">应用能看见什么</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9E%84%E5%BB%BA%E4%B8%8E%E8%BF%90%E8%A1%8C"><span class="toc-number">11.</span> <span class="toc-text">构建与运行</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%B5%8B%E8%AF%95%E5%9C%BA%E6%99%AF"><span class="toc-number">12.</span> <span class="toc-text">测试场景</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E8%BF%90%E8%A1%8C%E8%A6%81%E6%B1%82"><span class="toc-number">13.</span> <span class="toc-text">运行要求</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%80%BB%E7%BB%93"><span class="toc-number">14.</span> <span class="toc-text">总结</span></a></li></ol>
+            </div>
+        <!-- sidebar -->
+        <div class="sidebar sidebar-hide">
+    <ul class="sidebar-tabs sidebar-tabs-active-0">
+        <li class="sidebar-tab-archives"><span class="iconfont-archer">&#xe67d;</span><span class="tab-name">Archive</span></li>
+        <li class="sidebar-tab-tags"><span class="iconfont-archer">&#xe61b;</span><span class="tab-name">Tag</span></li>
+        <li class="sidebar-tab-categories"><span class="iconfont-archer">&#xe666;</span><span class="tab-name">Cate</span></li>
+    </ul>
+    <div class="sidebar-content sidebar-content-show-archive">
+        <div class="sidebar-panel-archives">
+    <!-- 在 ejs 中将 archive 按照时间排序 -->
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+        
+    <div class="total-and-search">
+        <div class="total-archive">
+        Total : 35
+        </div>
+        <!-- search  -->
+    </div>
+    <div class="post-archive">
+            <div class="archive-year"> 2026 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/10</span>
+            <a class="archive-post-title" href="/2026/12/10/trans-5/">C++ 中惯用的事件循环（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/03</span>
+            <a class="archive-post-title" href="/2026/12/03/trans-4/">eBPF 教程：精确地隔离已经建立的 TCP 连接（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">12/02</span>
+            <a class="archive-post-title" href="/2026/12/02/trans-3/">GRO，GSO，TSO，LRO —— Linux 内核是怎么作弊的（译文）</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2025 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/27</span>
+            <a class="archive-post-title" href="/2025/07/27/virt-4/">部署 HAProxy + Keepalived</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/24</span>
+            <a class="archive-post-title" href="/2025/07/24/virt-3/">KVM 集群部署</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/17</span>
+            <a class="archive-post-title" href="/2025/07/17/virt-1/">Linux 虚拟化实验，探讨 VLAN PVID 和 UNTAGGED</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">07/15</span>
+            <a class="archive-post-title" href="/2025/07/15/virt-2/">安装 Ubuntu</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">06/14</span>
+            <a class="archive-post-title" href="/2025/06/14/ebpf-1/">通过 libbpf-bootstrap 创建 CO-RE eBPF 项目</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/02</span>
+            <a class="archive-post-title" href="/2025/03/02/github-index/">美化 Github 主页</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/10</span>
+            <a class="archive-post-title" href="/2025/02/10/hoo-8/">「从零到一」内置命令</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/07</span>
+            <a class="archive-post-title" href="/2025/02/07/hoo-7/">「从零到一」文件系统</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/05</span>
+            <a class="archive-post-title" href="/2025/02/05/hoo-6/">「从零到一」设备驱动</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/04</span>
+            <a class="archive-post-title" href="/2025/02/04/hoo-5/">「从零到一」调度机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/01</span>
+            <a class="archive-post-title" href="/2025/02/01/hoo-4/">「从零到一」中断机制</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/30</span>
+            <a class="archive-post-title" href="/2025/01/30/hoo-3/">「从零到一」内存管理</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/07</span>
+            <a class="archive-post-title" href="/2025/01/07/hoo-2/">「从零到一」内核引导与加载</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">01/02</span>
+            <a class="archive-post-title" href="/2025/01/02/hoo-1/">「从零到一」实现一个 x86 的内核</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2024 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">10/23</span>
+            <a class="archive-post-title" href="/2024/10/23/privilege/">关于 x86 特权级这种保护机制</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2023 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">11/01</span>
+            <a class="archive-post-title" href="/2023/11/01/live-1/">ARM 模拟 x86 环境不能直接使用 gdb 调试的解决方案</a>
+        </li>
+                </ul>
+            <div class="archive-year"> 2022 </div>
+            <ul class="year-list">
+        <li class="archive-post-item">
+            <span class="archive-post-date">05/28</span>
+            <a class="archive-post-title" href="/2022/05/28/trans-2/">x86 AT&T 汇编快速入门（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-11/">⌈xv6-fall2021⌋ MIT 6.828 巡礼</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/21</span>
+            <a class="archive-post-title" href="/2022/04/21/xv6-10/">⌈xv6-fall2021⌋ lab 10：mmap</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/17</span>
+            <a class="archive-post-title" href="/2022/04/17/xv6-9/">⌈xv6-fall2021⌋ lab 9：file system</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/15</span>
+            <a class="archive-post-title" href="/2022/04/15/xv6-8/">⌈xv6-fall2021⌋ lab 8：locks</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/11</span>
+            <a class="archive-post-title" href="/2022/04/11/xv6-7/">⌈xv6-fall2021⌋ lab 7：networking</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/05</span>
+            <a class="archive-post-title" href="/2022/04/05/xv6-6/">⌈xv6-fall2021⌋ lab 6：Multithreading</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">04/04</span>
+            <a class="archive-post-title" href="/2022/04/04/xv6-5/">⌈xv6-fall2021⌋ lab 5：COW</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/trans-1/">RISC-V 调用约定（译文）</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/29</span>
+            <a class="archive-post-title" href="/2022/03/29/xv6-4/">⌈xv6-fall2021⌋ lab 4：Traps</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/25</span>
+            <a class="archive-post-title" href="/2022/03/25/xv6-3/">⌈xv6-fall2021⌋ lab 3：Page tables</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/16</span>
+            <a class="archive-post-title" href="/2022/03/16/xv6-2/">⌈xv6-fall2021⌋ lab 2：System calls</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">03/14</span>
+            <a class="archive-post-title" href="/2022/03/14/winsock/">Winsock 实现一个端到端通信软件</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/28</span>
+            <a class="archive-post-title" href="/2022/02/28/xv6-1/">⌈xv6-fall2021⌋ lab 1：Xv6 and Unix utilities</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/25</span>
+            <a class="archive-post-title" href="/2022/02/25/xv6-0/">⌈xv6-fall2021⌋ MIT 6.828 环境配置</a>
+        </li>
+        <li class="archive-post-item">
+            <span class="archive-post-date">02/22</span>
+            <a class="archive-post-title" href="/2022/02/22/hello-world/">Hello world</a>
+        </li>
+            </ul>
+    </div>
+</div>
+
+        <div class="sidebar-panel-tags">
+    <div class="sidebar-tags-name">
+            <span class="sidebar-tag-name" data-tags="Blogs">
+                <span class="iconfont-archer">&#xe606;</span>
+                Blogs
+            </span>
+            <span class="sidebar-tag-name" data-tags="eBPF">
+                <span class="iconfont-archer">&#xe606;</span>
+                eBPF
+            </span>
+            <span class="sidebar-tag-name" data-tags="hoo">
+                <span class="iconfont-archer">&#xe606;</span>
+                hoo
+            </span>
+            <span class="sidebar-tag-name" data-tags="translation">
+                <span class="iconfont-archer">&#xe606;</span>
+                translation
+            </span>
+            <span class="sidebar-tag-name" data-tags="env">
+                <span class="iconfont-archer">&#xe606;</span>
+                env
+            </span>
+            <span class="sidebar-tag-name" data-tags="虚拟化">
+                <span class="iconfont-archer">&#xe606;</span>
+                虚拟化
+            </span>
+            <span class="sidebar-tag-name" data-tags="mit6.828">
+                <span class="iconfont-archer">&#xe606;</span>
+                mit6.828
+            </span>
+            <span class="sidebar-tag-name" data-tags="winsock">
+                <span class="iconfont-archer">&#xe606;</span>
+                winsock
+            </span>
+    </div>
+    <div class="iconfont-archer sidebar-tags-empty">&#xe678;</div>
+    <div class="tag-load-fail" style="display: none; color: #ccc; font-size: 0.6rem;">
+        缺失模块，请参考主题文档进行安装配置：https://github.com/fi3ework/hexo-theme-archer#%E5%AE%89%E8%A3%85%E4%B8%BB%E9%A2%98
+    </div> 
+    <div class="sidebar-tags-list"></div>
+</div>
+
+        <div class="sidebar-panel-categories">
+    <div class="sidebar-categories-name">
+        <span class="sidebar-category-name" data-categories="KERNEL">
+            <span class="iconfont-archer">&#xe60a;</span>
+            KERNEL
+        </span>
+        <span class="sidebar-category-name" data-categories="LIVEHOOD">
+            <span class="iconfont-archer">&#xe60a;</span>
+            LIVEHOOD
+        </span>
+    </div>
+    <div class="iconfont-archer sidebar-categories-empty">&#xe678;</div>
+    <div class="sidebar-categories-list"></div>
+</div>
+
+    </div>
+</div>
+
+        <!-- site-meta -->
+        <script>
+    var siteMetaRoot = "/"
+    if (siteMetaRoot === "undefined") {
+        siteMetaRoot = '/'
+    }
+    var siteMeta = {
+        url: "https://horbyn.github.io",
+        root: siteMetaRoot,
+        author: "Horbyn"
+    }
+</script>
+
+        <!-- import experimental options here -->
+        <!-- Custom Font -->
+
+        <!-- main func -->
+        <script src="/scripts/main.js"></script>
+        <!-- fancybox -->
+        <script src="https://cdn.jsdelivr.net/npm/@fancyapps/ui@5.0.36/dist/fancybox/fancybox.umd.js" onload="window.Fancybox.bind('[data-fancybox]')" defer></script>
+        <!-- algolia -->
+        <!-- busuanzi -->
+            <script src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js" async></script>
+        <!-- async load share.js -->
+            <script src="/scripts/share.js" async></script>
+        <!-- mermaid -->
+    </body>
+</html>
